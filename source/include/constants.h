@@ -8,7 +8,7 @@
 // Firmware info
 #define FIRMWARE_BUILD_VERSION_MAJOR "2"
 #define FIRMWARE_BUILD_VERSION_MINOR "9"
-#define FIRMWARE_BUILD_VERSION_PATCH "0"
+#define FIRMWARE_BUILD_VERSION_PATCH "0-r1"
 #define FIRMWARE_BUILD_VERSION FIRMWARE_BUILD_VERSION_MAJOR "." FIRMWARE_BUILD_VERSION_MINOR "." FIRMWARE_BUILD_VERSION_PATCH
 
 #define FIRMWARE_BUILD_DATE __DATE__
@@ -21,17 +21,17 @@
 // PRODUCT_SLUG names things the user sees on their own network/servers (DHCP hostname, InfluxDB
 // defaults). Cloud-facing identifiers (MQTT topics, rule names) are NOT derived from it.
 #if defined(PRODUCT_FALLBACK) && PRODUCT_FALLBACK == 1
-#define PRODUCT_NAME "Home Pro"
-#define FULL_PRODUCT_NAME "EnergyMe - Home Pro Community Build"
+#define PRODUCT_NAME "Local Pro"
+#define FULL_PRODUCT_NAME "EnergyMe - Local Pro Community Build"
 #define PRODUCT_SLUG "energyme-homepro"
 #define PRODUCT_DESCRIPTION "An open-source energy monitoring system with Ethernet, capable of monitoring up to 12 circuits."
 #else
-#define PRODUCT_NAME "Home"
-#define FULL_PRODUCT_NAME "EnergyMe - Home Community Build"
-#define PRODUCT_SLUG "energyme-home"
+#define PRODUCT_NAME "Local"
+#define FULL_PRODUCT_NAME "EnergyMe - Local Community Build"
+#define PRODUCT_SLUG "energyme-local"
 #define PRODUCT_DESCRIPTION "An open-source energy monitoring system for home use, capable of monitoring up to 16 circuits."
 #endif
-#define GITHUB_URL "https://github.com/jibrilsharafi/EnergyMe-Home"
+#define GITHUB_URL "https://github.com/pipip/EnergyMe-Local"
 #define GITHUB_API_LATEST_RELEASE_URL "https://api.github.com/repos/jibrilsharafi/EnergyMe-Home/releases/latest"
 #define AUTHOR "Jibril Sharafi"
 #define AUTHOR_EMAIL "jibril.sharafi@gmail.com"
@@ -63,7 +63,7 @@
 #define PREFERENCES_NAMESPACE_CRASHMONITOR "crashmonitor_ns"
 #define PREFERENCES_NAMESPACE_FACTORY "factory_ns"
 #define PREFERENCES_NAMESPACE_LED "led_ns"
-#define PREFERENCES_NAMESPACE_AUTH "auth_ns" 
+#define PREFERENCES_NAMESPACE_AUTH "auth_ns"
 #define PREFERENCES_NAMESPACE_UDP_LOG "udp_log_ns"
 #define PREFERENCES_NAMESPACE_GATEWAY "gateway_ns"
 #define PREFERENCES_NAMESPACE_SECRETS "secrets_ns" // write-only credentials, never in a backup
