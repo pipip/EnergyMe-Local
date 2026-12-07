@@ -20,40 +20,33 @@
 #endif
 
 namespace CustomTime {
-    // Static variables to maintain state
+    // Use the explicitly configured local NTP server. This is a numeric IPv4 address, so
+    // synchronisation does not need DNS or any Internet host lookup.
+    static constexpr char NTP_SERVER[] = "192.168.1.11";
+
     static std::atomic<bool> _begun{false};
-    static std::atomic<bool> _clockWasValid{false}; // logs the first valid reading once; the state is the clock itself
+    static std::atomic<bool> _clockWasValid{false};
     static std::atomic<bool> _syncAttemptInProgress{false};
     static uint64_t _lastSyncAttempt = 0;
-
-    // Backing storage for the gateway server string passed into configTime(); must
-    // outlive the call (static, not stack-local) since the SNTP client only stores
-    // the pointer it is given, not a copy.
-    static char _gatewayNtpServer[IP_ADDRESS_BUFFER_SIZE];
 
     // Time floor state (see TimeFloor). Written from the sntp_sync_time override on the lwIP
     // tcpip thread, where NVS and the logger are off limits, so it hands its work over to task
     // context (_handleRejectedAnswer, persistPendingFloor) through these atomics. The floor
     // starts at the build floor so an answer landing before begin() is already guarded.
     static std::atomic<uint32_t> _floorSeconds{static_cast<uint32_t>(GIT_COMMIT_UNIX_TIME)};
-    static std::atomic<uint32_t> _anchorSeconds{static_cast<uint32_t>(GIT_COMMIT_UNIX_TIME)}; // TimeFloor::ceiling
-    static std::atomic<uint32_t> _pendingFloorPersist{0}; // 0: nothing to persist
-
+    static std::atomic<uint32_t> _anchorSeconds{static_cast<uint32_t>(GIT_COMMIT_UNIX_TIME)};
+    static std::atomic<uint32_t> _pendingFloorPersist{0};
     static std::atomic<uint32_t> _rejectedCandidate{0};
     static std::atomic<bool> _rejectionPending{false};
-    static std::atomic<uint32_t> _lastRejectionWarningSeconds{0}; // uptime; 0: never warned
-
-    static std::atomic<bool> _skipGatewayOnce{false};
-    static std::atomic<bool> _gatewaySkipped{false}; // current SNTP server set has no gateway
+    static std::atomic<uint32_t> _lastRejectionWarningSeconds{0};
+    static volatile bool _resyncRequested = false;
 
     static uint32_t _uptimeSeconds() {
         return static_cast<uint32_t>(esp_timer_get_time() / 1000000LL);
     }
 
-    static bool _getTime();
     static bool _isClockValid();
     static void _checkAndSyncTime();
-    static void _configureNtpServers();
 
     static void _persistFloor(uint32_t floorSeconds) {
         Preferences preferences;
@@ -75,6 +68,11 @@ namespace CustomTime {
         return floorSeconds;
     }
 
+    static void _configureNtpServer() {
+        // A single, fixed local server; no public fallback servers or hostname resolution.
+        configTime(0, 0, NTP_SERVER);
+    }
+
     bool begin() {
         uint32_t persistedFloor = _loadPersistedFloor();
         uint32_t bootFloor = TimeFloor::effective(GIT_COMMIT_UNIX_TIME, persistedFloor);
@@ -83,11 +81,11 @@ namespace CustomTime {
         LOG_DEBUG("Time floor %llu (build %llu, persisted %llu)",
                   (uint64_t)bootFloor, (uint64_t)GIT_COMMIT_UNIX_TIME, (uint64_t)persistedFloor);
 
-        // Initial sync attempt. Waiting here is fine: the setup task is not on the task watchdog.
-        _configureNtpServers();
+        // configTime only starts asynchronous SNTP; do not block boot waiting for an
+        // NTP response. The web UI and local services remain available when the server
+        // is absent or unreachable.
+        _configureNtpServer();
         _lastSyncAttempt = millis64();
-        _getTime();
-
         _begun.store(true);
         return isTimeSynched();
     }
@@ -138,7 +136,6 @@ namespace CustomTime {
     void getTimestamp(char* buffer, size_t bufferSize) {
         struct timeval tv;
         gettimeofday(&tv, NULL);
-        
         struct tm timeinfo;
         localtime_r(&tv.tv_sec, &timeinfo);
         strftime(buffer, bufferSize, TIMESTAMP_FORMAT, &timeinfo);
@@ -147,34 +144,21 @@ namespace CustomTime {
     void getTimestampIso(char* buffer, size_t bufferSize) {
         struct timeval tv;
         gettimeofday(&tv, NULL);
-        
         struct tm utc_tm;
         gmtime_r(&tv.tv_sec, &utc_tm);
         int32_t milliseconds = tv.tv_usec / 1000;
-        
         snprintf(buffer, bufferSize, TIMESTAMP_ISO_FORMAT,
-                utc_tm.tm_year + 1900,
-                utc_tm.tm_mon + 1,
-                utc_tm.tm_mday,
-                utc_tm.tm_hour,
-                utc_tm.tm_min,
-                utc_tm.tm_sec,
-                milliseconds);
+                 utc_tm.tm_year + 1900, utc_tm.tm_mon + 1, utc_tm.tm_mday,
+                 utc_tm.tm_hour, utc_tm.tm_min, utc_tm.tm_sec, milliseconds);
     }
 
     void getTimestampIsoRoundedToHour(char* buffer, size_t bufferSize) {
         time_t rounded = (time_t)UnixTime::nearestUtcHourSeconds(getUnixTime());
         struct tm utc_tm;
         gmtime_r(&rounded, &utc_tm);
-
         snprintf(buffer, bufferSize, TIMESTAMP_ISO_FORMAT,
-                utc_tm.tm_year + 1900,
-                utc_tm.tm_mon + 1,
-                utc_tm.tm_mday,
-                utc_tm.tm_hour,
-                utc_tm.tm_min,
-                utc_tm.tm_sec,
-                uint32_t(0)); // No milliseconds in rounded timestamp. Cast needed to match format specifier
+                 utc_tm.tm_year + 1900, utc_tm.tm_mon + 1, utc_tm.tm_mday,
+                 utc_tm.tm_hour, utc_tm.tm_min, utc_tm.tm_sec, uint32_t(0));
     }
 
     void getDateIsoOfNearestHour(char* buffer, size_t bufferSize, int offsetDays) {
@@ -193,22 +177,14 @@ namespace CustomTime {
     void timestampIsoFromUnix(time_t unixSeconds, char* buffer, size_t bufferSize) {
         struct tm utc_tm;
         gmtime_r(&unixSeconds, &utc_tm);
-        int32_t milliseconds = 0; // No milliseconds in time_t
-        
         snprintf(buffer, bufferSize, TIMESTAMP_ISO_FORMAT,
-                utc_tm.tm_year + 1900,
-                utc_tm.tm_mon + 1,
-                utc_tm.tm_mday,
-                utc_tm.tm_hour,
-                utc_tm.tm_min,
-                utc_tm.tm_sec,
-                milliseconds);
+                 utc_tm.tm_year + 1900, utc_tm.tm_mon + 1, utc_tm.tm_mday,
+                 utc_tm.tm_hour, utc_tm.tm_min, utc_tm.tm_sec, 0);
     }
 
     void getDate(char* buffer, size_t bufferSize) {
         struct timeval tv;
         gettimeofday(&tv, NULL);
-        
         struct tm timeinfo;
         localtime_r(&tv.tv_sec, &timeinfo);
         strftime(buffer, bufferSize, DATE_FORMAT, &timeinfo);
@@ -217,31 +193,19 @@ namespace CustomTime {
     void getCurrentDateIso(char* buffer, size_t bufferSize) {
         struct timeval tv;
         gettimeofday(&tv, NULL);
-        
         struct tm utc_tm;
         gmtime_r(&tv.tv_sec, &utc_tm);
-        
         snprintf(buffer, bufferSize, DATE_ISO_FORMAT,
-                utc_tm.tm_year + 1900,
-                utc_tm.tm_mon + 1,
-                utc_tm.tm_mday
-            );
+                 utc_tm.tm_year + 1900, utc_tm.tm_mon + 1, utc_tm.tm_mday);
     }
 
     void getDateIsoOffset(char *outBuf, size_t outBufLen, int offsetDays) {
         time_t now;
         time(&now);
-        now += (time_t)offsetDays * 86400; // offset in seconds
-
+        now += (time_t)offsetDays * 86400;
         struct tm tm;
-        gmtime_r(&now, &tm); // UTC time
-
-        snprintf(
-            outBuf, outBufLen, DATE_ISO_FORMAT, 
-            tm.tm_year + 1900, 
-            tm.tm_mon + 1, 
-            tm.tm_mday
-        );
+        gmtime_r(&now, &tm);
+        snprintf(outBuf, outBufLen, DATE_ISO_FORMAT, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
     }
 
     uint64_t getMillisecondsUntilNextHour() {
@@ -271,7 +235,6 @@ namespace CustomTime {
         struct timeval tv;
         tv.tv_sec = (time_t)unixSeconds;
         tv.tv_usec = 0;
-        
         if (settimeofday(&tv, NULL) != 0) {
             LOG_ERROR("Failed to set system time");
             return false;
@@ -280,53 +243,6 @@ namespace CustomTime {
         LOG_INFO("Time manually synchronized: %llu (time floor %llu)", unixSeconds, (uint64_t)outcome.floor);
         return true;
     }
-
-    // Gateway first (many routers answer NTP on their own LAN IP), then the two
-    // compiled-in public fallbacks. Reads the gateway fresh every call so a DHCP
-    // renewal, static IP change, interface failover (ETH<->STA on Pro), or
-    // reconnect to a different network is picked up with no stale state.
-    static void _configureNtpServers() {
-        if (_skipGatewayOnce.exchange(false)) {
-            // lwIP does not move on to another server after a plausible-but-wrong answer, and its
-            // current server index survives sntp_stop()/sntp_init(): the next request goes to
-            // the same slot. So every slot gets a server other than the one it held in the
-            // regular set, and no slot is left NULL (lwIP would reuse the slot's stale address).
-            configTime(0, 0, NTP_SERVER_1, NTP_SERVER_2, NTP_SERVER_1);
-            _gatewaySkipped.store(true);
-            return;
-        }
-
-        IPAddress gateway = (CustomEth::activeInterface() == InterfaceArbitration::Interface::ETHERNET)
-                                ? ETH.gatewayIP()
-                                : WiFi.gatewayIP();
-        snprintf(_gatewayNtpServer, sizeof(_gatewayNtpServer), "%s", gateway.toString().c_str());
-        configTime(0, 0, _gatewayNtpServer, NTP_SERVER_1, NTP_SERVER_2);
-        _gatewaySkipped.store(false);
-    }
-
-    static bool _getTime() {
-        struct tm timeinfo;
-        if (!getLocalTime(&timeinfo)) {
-            LOG_DEBUG("Failed to get local time from NTP");
-            return false;
-        }
-        
-        time_t now;
-        time(&now);
-        
-        if (!isUnixTimeValid(now, false)) {
-            LOG_DEBUG("Retrieved time is outside valid range: %ld", now);
-            return false;
-        }
-        
-        LOG_DEBUG("Time sync successful: %ld", now);
-        return true;
-    }
-
-    // A flag rather than zeroing _lastSyncAttempt: that only reads as "due" once the uptime
-    // itself exceeds the sync interval, so a failover in the first hour kept the old gateway
-    // as the NTP server. Set from the eth task, consumed here: a single-byte store.
-    static volatile bool _resyncRequested = false;
 
     void requestResync() {
         _resyncRequested = true;
@@ -337,23 +253,17 @@ namespace CustomTime {
         if (pendingFloor != 0) _persistFloor(pendingFloor);
     }
 
-    // Task-context half of a rejection in the sntp_sync_time override. Consume-and-clear with
-    // exchange(): isTimeSynched() runs from several tasks and each rejection must be handled once.
     static void _handleRejectedAnswer() {
         if (!_rejectionPending.exchange(false)) return;
 
         uint64_t candidate = _rejectedCandidate.load();
         uint64_t floorSeconds = _floorSeconds.load();
-
-        // Throttled: with a floor that is itself wrong (future-dated) every answer is rejected,
-        // and an unsynced device retries every minute - that must not flood the saved log.
         uint32_t nowSeconds = _uptimeSeconds();
         uint32_t lastWarning = _lastRejectionWarningSeconds.load();
         if (lastWarning == 0 || nowSeconds - lastWarning >= TIME_SYNC_INTERVAL / 1000) {
             _lastRejectionWarningSeconds.store(nowSeconds);
             if (TimeFloor::isZeroTransmitArtifact(candidate)) {
-                LOG_WARNING("Rejected NTP time %llu: zero transmit timestamp (unsynchronized server). Keeping the current clock",
-                            candidate);
+                LOG_WARNING("Rejected NTP time %llu: zero transmit timestamp (unsynchronized server). Keeping the current clock", candidate);
             } else if (!isUnixTimeValid(candidate, false)) {
                 LOG_WARNING("Rejected NTP time %llu: outside the valid range. Keeping the current clock", candidate);
             } else {
@@ -363,14 +273,8 @@ namespace CustomTime {
         } else {
             LOG_DEBUG("Rejected NTP time %llu (time floor %llu)", candidate, floorSeconds);
         }
-
-        // lwIP counts the rejected answer as a success and would not ask again for hours. Retry
-        // right away without the gateway, once: if the gateway-free set was already the one
-        // rejected, the regular schedule takes over instead of hammering the public servers.
-        if (!_gatewaySkipped.load()) {
-            _skipGatewayOnce.store(true);
-            _resyncRequested = true;
-        }
+        // Keep using the explicitly configured local server. A rejected answer is retried
+        // at the normal schedule; it must never trigger public NTP fallback traffic.
     }
 
     static bool _isClockValid() {
@@ -379,46 +283,36 @@ namespace CustomTime {
         return isUnixTimeValid((uint64_t)now, false);
     }
 
-    // Never waits: this runs on caller tasks, including async_tcp, which is on the 5 s task
-    // watchdog. configTime() only kicks SNTP; the answer lands asynchronously (sntp_sync_time)
-    // and isTimeSynched() sees it on a later call.
+    // Never waits: this runs on caller tasks, including async_tcp. configTime() only kicks
+    // SNTP; the answer lands asynchronously in sntp_sync_time(). Only local link readiness
+    // is required; absence of Internet or DNS cannot block the UI or trigger a restart.
     static void _checkAndSyncTime() {
-        // One task at a time, from the rejection hand-off to the reconfiguration: a second one
-        // acting on stale state would reinstate the regular server set and undo the gateway-free
-        // retry after a rejected answer. A busy caller just returns; the holder does the work.
         bool idle = false;
         if (!_syncAttemptInProgress.compare_exchange_strong(idle, true)) return;
 
         _handleRejectedAnswer();
-
         uint64_t currentTime = millis64();
-
-        // Either enough time has passed since last successful sync, or we failed previously and we retry earlier
         bool isTimeToSync = (currentTime - _lastSyncAttempt >= (uint64_t)TIME_SYNC_INTERVAL);
-        bool needToRetry = !_isClockValid() && (currentTime - _lastSyncAttempt >= (uint64_t)TIME_SYNC_RETRY_IF_NOT_SYNCHED);
+        bool needToRetry = !_isClockValid() &&
+                           (currentTime - _lastSyncAttempt >= (uint64_t)TIME_SYNC_RETRY_IF_NOT_SYNCHED);
         if (!isTimeToSync && !needToRetry && !_resyncRequested) {
             _syncAttemptInProgress.store(false);
             return;
         }
 
-        // Link only, no internet probe: it blocked every caller for up to 3 s when the uplink was
-        // down, and a gateway-only LAN can still answer NTP.
         if (CustomNet::isFullyConnected(false)) {
             _resyncRequested = false;
             _lastSyncAttempt = currentTime;
-            _configureNtpServers();
-            if (!_isClockValid()) LOG_DEBUG("Time sync requested, waiting for an NTP answer");
+            _configureNtpServer();
+            if (!_isClockValid()) LOG_DEBUG("Local time sync requested, waiting for NTP answer from %s", NTP_SERVER);
         } else {
-            LOG_DEBUG("Skipping time sync - no network connectivity");
+            LOG_DEBUG("Skipping local time sync - no network link");
         }
         _syncAttemptInProgress.store(false);
     }
 };
 
-// Replaces the weak default in ESP-IDF components/lwip/apps/sntp/sntp.c (esp_sntp.h documents
-// the override). lwIP steps the clock in here, on its own schedule as well as after configTime(),
-// so checking the time afterwards in _getTime() is too late: the clock has already jumped.
-// Runs on the lwIP tcpip thread (4 KB stack, core lock held): atomics only, no NVS, no logger.
+// Runs on the lwIP tcpip thread: atomics only, no NVS or logger.
 extern "C" void sntp_sync_time(struct timeval *tv) {
     uint64_t candidate = (uint64_t)tv->tv_sec;
     uint32_t floorSeconds = CustomTime::_floorSeconds.load();
@@ -426,14 +320,11 @@ extern "C" void sntp_sync_time(struct timeval *tv) {
         TimeFloor::onAnswer(floorSeconds, CustomTime::_anchorSeconds.load(), CustomTime::_uptimeSeconds(), candidate,
                             TIME_FLOOR_TOLERANCE_SECONDS);
     if (!outcome.accept) {
-        // Clock and sync status untouched: a device that was synced keeps its running clock
         CustomTime::_rejectedCandidate.store(static_cast<uint32_t>(candidate));
         CustomTime::_rejectionPending.store(true);
         return;
     }
 
-    // The default body (IDF release/v5.5), minus its debug logs. Its time_sync_notification_cb
-    // is static in sntp.c and unreachable from here; nothing in this firmware registers one.
     sntp_sync_mode_t mode = sntp_get_sync_mode();
     if (mode == SNTP_SYNC_MODE_IMMED) {
         settimeofday(tv, NULL);
