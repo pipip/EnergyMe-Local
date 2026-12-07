@@ -13,7 +13,7 @@ on:
       - '.github/workflows/platformio-build.yml'
 
 jobs:
-  # Job 0: Native unit tests (runs on PRs and pushes, gates before build)
+  # Native unit tests gate both firmware builds and pull-request validation.
   unit-test:
     runs-on: ubuntu-latest
     name: Unit Tests (native)
@@ -54,20 +54,21 @@ jobs:
 
     - name: Run utils tests
       working-directory: source
-      run: uv run --locked pytest utils/tests # uv fetches the Python 3.13 pyproject.toml asks for
+      run: uv run --locked pytest utils/tests
 
-  # Job 1: Validation build on PRs (quick feedback)
-  build-check:
+  # Build only the Home production environment, once for each supported PCB fallback.
+  firmware-build:
     needs: unit-test
     runs-on: ubuntu-latest
-    name: Build Check (${{ matrix.env }})
+    name: Build esp32s3-prod (PCB v${{ matrix.pcb_version }})
     permissions:
       contents: read
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     strategy:
       fail-fast: false
       matrix:
-        env: [ esp32s3-dev, esp32s3-prod, esp32s3-dev-pro, esp32s3-prod-pro ]
+        env: [ esp32s3-prod ]
+        pcb_version: [ 61, 60 ]
 
     steps:
     - name: Checkout code
@@ -96,118 +97,41 @@ jobs:
       working-directory: source
       run: |
         VERSION=$(grep -oP 'FIRMWARE_BUILD_VERSION_MAJOR "\K\w+' include/constants.h).$(grep -oP 'FIRMWARE_BUILD_VERSION_MINOR "\K\w+' include/constants.h).$(grep -oP 'FIRMWARE_BUILD_VERSION_PATCH "\K\w+' include/constants.h)
-        echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+        echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
         echo "📌 Detected version: $VERSION"
-        # The artifact name carries the product token the firmware's upload gate and
-        # release picker match on (FIRMWARE_ARTIFACT_TOKEN_* in hardware_profile.h).
-        if [[ "${{ matrix.env }}" == *-pro ]]; then TOKEN=energyme_homepro; else TOKEN=energyme_home; fi
-        echo "TOKEN=$TOKEN" >> $GITHUB_OUTPUT
+        echo "TOKEN=energyme_home" >> "$GITHUB_OUTPUT"
 
-    - name: Build firmware (${{ matrix.env }})
+    - name: Set PCB fallback and build firmware
       working-directory: source
       run: |
-        echo "🏗️ Building firmware for ${{ matrix.env }}..."
+        sed -i -E 's/-DPCB_VERSION_FALLBACK=[0-9]+/-DPCB_VERSION_FALLBACK=${{ matrix.pcb_version }}/' platformio.ini
+        grep -q -- '-DPCB_VERSION_FALLBACK=${{ matrix.pcb_version }}' platformio.ini
+        echo "🏗️ Building ${{ matrix.env }} with PCB_VERSION_FALLBACK=${{ matrix.pcb_version }}..."
         pio run -e ${{ matrix.env }}
-        echo "✅ Build completed for ${{ matrix.env }}!"
+        echo "✅ Build completed for PCB v${{ matrix.pcb_version }}!"
 
-    - name: Prepare artifacts (${{ matrix.env }})
+    - name: Prepare artifacts
       working-directory: source
       run: |
-        mkdir -p artifacts/${{ matrix.env }}
-        cp .pio/build/${{ matrix.env }}/firmware.bin artifacts/${{ matrix.env }}/${{ steps.version.outputs.TOKEN }}_${{ steps.version.outputs.VERSION }}.bin
-        cp .pio/build/${{ matrix.env }}/firmware.elf artifacts/${{ matrix.env }}/${{ steps.version.outputs.TOKEN }}_${{ steps.version.outputs.VERSION }}.elf
-        cp .pio/build/${{ matrix.env }}/partitions.bin artifacts/${{ matrix.env }}/partitions.bin
-        cp .pio/build/${{ matrix.env }}/bootloader.bin artifacts/${{ matrix.env }}/bootloader.bin
+        ARTIFACT_DIR="artifacts/${{ matrix.env }}-pcb-v${{ matrix.pcb_version }}"
+        mkdir -p "$ARTIFACT_DIR"
+        cp .pio/build/${{ matrix.env }}/firmware.bin "$ARTIFACT_DIR/${{ steps.version.outputs.TOKEN }}_${{ steps.version.outputs.VERSION }}_pcb-v${{ matrix.pcb_version }}.bin"
+        cp .pio/build/${{ matrix.env }}/firmware.elf "$ARTIFACT_DIR/${{ steps.version.outputs.TOKEN }}_${{ steps.version.outputs.VERSION }}_pcb-v${{ matrix.pcb_version }}.elf"
+        cp .pio/build/${{ matrix.env }}/partitions.bin "$ARTIFACT_DIR/partitions.bin"
+        cp .pio/build/${{ matrix.env }}/bootloader.bin "$ARTIFACT_DIR/bootloader.bin"
 
-    - name: Upload artifacts (${{ matrix.env }})
+    - name: Upload firmware artifact
       uses: actions/upload-artifact@v7
       with:
-        name: firmware-${{ matrix.env }}-check-${{ steps.version.outputs.VERSION }}-${{ github.sha }}
-        path: source/artifacts/${{ matrix.env }}/
-        retention-days: 7
-
-  # Job 2: Full build on push to main/development (produces retained artifacts)
-  build:
-    needs: unit-test
-    runs-on: ubuntu-latest
-    name: Build (${{ matrix.env }})
-    permissions:
-      contents: read
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/development')
-    strategy:
-      fail-fast: false
-      matrix:
-        env: [ esp32s3-dev, esp32s3-prod, esp32s3-dev-pro, esp32s3-prod-pro ]
-
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v6
-
-    - name: Set up Python
-      uses: actions/setup-python@v6
-      with:
-        python-version: '3.11'
-
-    - name: Cache PlatformIO
-      uses: actions/cache@v5
-      with:
-        path: |
-          ~/.platformio
-          ~/.cache/pip
-        key: ${{ runner.os }}-platformio-${{ hashFiles('**/platformio.ini') }}
-
-    - name: Install PlatformIO
-      run: |
-        python -m pip install --upgrade pip
-        pip install platformio
-
-    - name: Extract version
-      id: version
-      working-directory: source
-      run: |
-        VERSION=$(grep -oP 'FIRMWARE_BUILD_VERSION_MAJOR "\K\w+' include/constants.h).$(grep -oP 'FIRMWARE_BUILD_VERSION_MINOR "\K\w+' include/constants.h).$(grep -oP 'FIRMWARE_BUILD_VERSION_PATCH "\K\w+' include/constants.h)
-        echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
-        echo "📌 Detected version: $VERSION"
-        # The artifact name carries the product token the firmware's upload gate and
-        # release picker match on (FIRMWARE_ARTIFACT_TOKEN_* in hardware_profile.h).
-        if [[ "${{ matrix.env }}" == *-pro ]]; then TOKEN=energyme_homepro; else TOKEN=energyme_home; fi
-        echo "TOKEN=$TOKEN" >> $GITHUB_OUTPUT
-
-    - name: Build firmware (${{ matrix.env }})
-      working-directory: source
-      run: |
-        echo "🏗️ Building firmware for ${{ matrix.env }}..."
-        pio run -e ${{ matrix.env }}
-        echo "✅ Build completed for ${{ matrix.env }}!"
-
-    - name: Prepare artifacts (${{ matrix.env }})
-      working-directory: source
-      run: |
-        mkdir -p artifacts/${{ matrix.env }}
-        cp .pio/build/${{ matrix.env }}/firmware.bin artifacts/${{ matrix.env }}/${{ steps.version.outputs.TOKEN }}_${{ steps.version.outputs.VERSION }}.bin
-        cp .pio/build/${{ matrix.env }}/firmware.elf artifacts/${{ matrix.env }}/${{ steps.version.outputs.TOKEN }}_${{ steps.version.outputs.VERSION }}.elf
-        cp .pio/build/${{ matrix.env }}/partitions.bin artifacts/${{ matrix.env }}/partitions.bin
-        cp .pio/build/${{ matrix.env }}/bootloader.bin artifacts/${{ matrix.env }}/bootloader.bin
-
-    - name: Upload firmware artifact (${{ matrix.env }})
-      uses: actions/upload-artifact@v7
-      with:
-        name: firmware-${{ matrix.env }}-${{ steps.version.outputs.VERSION }}-${{ github.sha }}
-        path: source/artifacts/${{ matrix.env }}/
-        retention-days: 30
+        name: firmware-${{ matrix.env }}-pcb-v${{ matrix.pcb_version }}-${{ steps.version.outputs.VERSION }}-${{ github.sha }}
+        path: source/artifacts/${{ matrix.env }}-pcb-v${{ matrix.pcb_version }}/
+        retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
 
     - name: Build summary
       run: |
-        echo "### 🎉 Build Successful!" >> $GITHUB_STEP_SUMMARY
-        echo "" >> $GITHUB_STEP_SUMMARY
-        echo "**Version**: \`${{ steps.version.outputs.VERSION }}\`" >> $GITHUB_STEP_SUMMARY
-        echo "**Environment**: \`${{ matrix.env }}\`" >> $GITHUB_STEP_SUMMARY
-        echo "" >> $GITHUB_STEP_SUMMARY
-        echo "#### Build (${{ matrix.env }})" >> $GITHUB_STEP_SUMMARY
-        echo "✅ Firmware built successfully" >> $GITHUB_STEP_SUMMARY
-        echo "📦 Artifact: \`firmware-${{ matrix.env }}-${{ steps.version.outputs.VERSION }}-${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
-        echo "📄 Files:" >> $GITHUB_STEP_SUMMARY
-        echo "  - \`${{ steps.version.outputs.TOKEN }}_${{ steps.version.outputs.VERSION }}.bin\`" >> $GITHUB_STEP_SUMMARY
-        echo "  - \`${{ steps.version.outputs.TOKEN }}_${{ steps.version.outputs.VERSION }}.elf\`" >> $GITHUB_STEP_SUMMARY
-        echo "  - \`partitions.bin\`" >> $GITHUB_STEP_SUMMARY
-        echo "⏱️ Retention: 30 days" >> $GITHUB_STEP_SUMMARY
+        echo "### 🎉 Build Successful!" >> "$GITHUB_STEP_SUMMARY"
+        echo "" >> "$GITHUB_STEP_SUMMARY"
+        echo "**Version**: \`${{ steps.version.outputs.VERSION }}\`" >> "$GITHUB_STEP_SUMMARY"
+        echo "**Environment**: \`${{ matrix.env }}\`" >> "$GITHUB_STEP_SUMMARY"
+        echo "**PCB fallback**: v${{ matrix.pcb_version }}" >> "$GITHUB_STEP_SUMMARY"
+        echo "**Artifact**: \`firmware-${{ matrix.env }}-pcb-v${{ matrix.pcb_version }}-${{ steps.version.outputs.VERSION }}-${{ github.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
