@@ -141,6 +141,18 @@ namespace BootRecovery
             decision = BootRecoveryLogic::decide(input);
         }
 
+        // Community build: a boot loop must never cost the user their settings. The ladder
+        // would factory reset (or roll back onto the previous image, which may be a build
+        // with different behaviour) after three unstable boots in a row, and a device that
+        // restarts while it has no WiFi gets there easily. Keep everything, start the count
+        // over and boot normally; restarts stay allowed, wiping does not. A wipe is still
+        // available deliberately (button, web UI, API).
+        if (decision.action != Action::Boot) {
+            Serial.printf("[BootRecovery] Boot loop (%u unstable boots): community build, NOT wiping settings and NOT rolling back\n",
+                          (unsigned)BootRecoveryLogic::UNSTABLE_BOOTS_TO_ESCALATE);
+            decision = {Action::Boot, Stage::Normal, 0};
+        }
+
         Serial.printf("[BootRecovery] Reset reason %d%s | stage %s -> %s | unstable boots %u -> %u%s\n",
                       (int)reason, deliberate ? " (deliberate)" : "",
                       BootRecoveryLogic::stageToString(storedStage), BootRecoveryLogic::stageToString(decision.stage),

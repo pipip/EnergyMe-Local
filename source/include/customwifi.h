@@ -33,7 +33,7 @@
 #define WIFI_HOSTNAME_BUFFER_SIZE 32
 static_assert(sizeof(WIFI_HOSTNAME_PREFIX) + 1 + WIFI_HOSTNAME_DEVICE_ID_LENGTH <= WIFI_HOSTNAME_BUFFER_SIZE, "hostname does not fit the netif limit");
 
-#define WIFI_CONNECT_TIMEOUT_SECONDS 10
+#define WIFI_CONNECT_TIMEOUT_SECONDS 20             // Community build: 20 s (was 10) so the all-channel scan for the strongest AP plus the handshake have room. Attempts retry forever; the SoftAP rises after WIFI_PROVISIONING_AP_RAISE_THRESHOLD failures
 #define WIFI_CONNECT_TIMEOUT_POWER_RESET_SECONDS (5 * 60)  // Extended timeout for the FIRST attempt after a power reset only (router likely rebooting)
 #define WIFI_CREDENTIAL_WRITE_RETRY_DELAY_MS 250    // Settle time between a disconnect and retrying esp_wifi_set_config(), which is refused while the STA is connecting
 #define WIFI_STA_DISCONNECT_SETTLE_POLL_MS 10       // Poll step while waiting for the association bit to clear before a new attempt

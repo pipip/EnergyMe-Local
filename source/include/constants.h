@@ -22,12 +22,12 @@
 // defaults). Cloud-facing identifiers (MQTT topics, rule names) are NOT derived from it.
 #if defined(PRODUCT_FALLBACK) && PRODUCT_FALLBACK == 1
 #define PRODUCT_NAME "Home Pro"
-#define FULL_PRODUCT_NAME "EnergyMe - Home Pro"
+#define FULL_PRODUCT_NAME "EnergyMe - Home Pro Community Build"
 #define PRODUCT_SLUG "energyme-homepro"
 #define PRODUCT_DESCRIPTION "An open-source energy monitoring system with Ethernet, capable of monitoring up to 12 circuits."
 #else
 #define PRODUCT_NAME "Home"
-#define FULL_PRODUCT_NAME "EnergyMe - Home"
+#define FULL_PRODUCT_NAME "EnergyMe - Home Community Build"
 #define PRODUCT_SLUG "energyme-home"
 #define PRODUCT_DESCRIPTION "An open-source energy monitoring system for home use, capable of monitoring up to 16 circuits."
 #endif

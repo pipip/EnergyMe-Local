@@ -17,12 +17,12 @@
     <link rel="stylesheet" type="text/css" href="/css/tooltip.css">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 
-    <title>EnergyMe</title>
+    <title>EnergyMe Home Community Build</title>
 </head>
 
 <body>
     <div class="header">EnergyMe</div>
-    <div class="subheader" id="productSubheader">Home</div>
+    <div class="subheader" id="productSubheader">Home Community Build</div>
     
     <div class="buttonNavigation-container">
         <a class="buttonNavigation" type="inner" href="/info">💡 Info</a>
@@ -716,7 +716,7 @@
         // First, so a Pro does not read "Home" for the whole init; not awaited, because the
         // label is cosmetic and must not delay the meter data.
         energyApi.getAuthStatus().then(status => {
-            if (status && status.productName) document.getElementById('productSubheader').textContent = status.productName;
+            if (status && status.productName) document.getElementById('productSubheader').textContent = status.productName + ' Community Build';
         }).catch(() => {});
 
         await initializePage();

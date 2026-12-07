@@ -153,6 +153,7 @@ namespace CustomWifi
   static const char* _getDisconnectReasonString(uint8_t reason);
   static void _wifiConnectionTask(void *parameter);
   static void _startStaAttempt();
+  static void _preferStrongestAp(wifi_config_t &conf);
   static void _serviceConnectDeadline();
   static void _serviceScanHold();
   static void _serviceApLifecycle();
@@ -957,6 +958,7 @@ namespace CustomWifi
             wifi_config_t wifi_config = {};
             snprintf((char*)wifi_config.sta.ssid, sizeof(wifi_config.sta.ssid), "%s", _pendingSSID);
             snprintf((char*)wifi_config.sta.password, sizeof(wifi_config.sta.password), "%s", _pendingPassword);
+            _preferStrongestAp(wifi_config); // Community build: scan all channels, join the strongest AP
 
             // Stop any association in flight FIRST. ESP-IDF rejects esp_wifi_set_config()
             // while the STA is connecting, and a device that cannot associate is retrying
@@ -1097,20 +1099,16 @@ namespace CustomWifi
           _lastPeriodicCheckMs = millis64();
           if (isFullyConnected())
           {
-            // Test internet connectivity but don't force reconnection if it fails
-            // WiFi is connected to local network - internet may simply be unavailable
-            // This allows the device to operate in local-only mode (static IP, isolated networks)
-            bool internetReachable = _testConnectivity();
-            if (!internetReachable) {
-              LOG_DEBUG("Internet connectivity unavailable - device operating in local-only mode");
-            } else {
-              // Past the connect-time race in _handleSuccessfulConnection(): non-blocking,
-              // rate-limited and capped per boot inside sendOpenSourceTelemetry().
-              sendOpenSourceTelemetry();
-            }
-
-            // Manage the static-IP safety nets (backstop clear + DHCP auto-recovery)
-            _serviceStaticIpHealth(internetReachable);
+            // Community build: no periodic internet probe. The device is built to run on a
+            // local network without internet, so every 30 s TCP probes to 8.8.8.8 / 1.1.1.1 /
+            // 9.9.9.9 only cost time and log noise. This also drops the periodic telemetry
+            // attempt that depended on them.
+            //
+            // The static-IP safety net is told "reachable" on purpose: its DHCP auto-recovery
+            // restarts the device off the static address when the probe keeps failing, which on
+            // a network without internet would restart it for no reason. The boot-fail backstop
+            // clear inside it still runs.
+            _serviceStaticIpHealth(true);
 
             // Reset failure counter on sustained connection
             if (_reconnectAttempts > 0 && millis64() - _lastReconnectAttempt > WIFI_STABLE_CONNECTION_DURATION)
@@ -1499,6 +1497,37 @@ namespace CustomWifi
     snprintf(out, outSize, "%s", (const char*)conf.sta.ssid);
   }
 
+  // Community build: pick the strongest access point for the stored SSID.
+  // ESP-IDF's default is a FAST scan, which stops at the first AP whose SSID matches - in a
+  // mesh or with several repeaters that is often the weakest one, and the sort method is then
+  // never consulted. An all-channel scan collects every candidate, and sorting by signal
+  // (RSSI) joins the best one. Costs a couple of seconds per attempt.
+  static void _preferStrongestAp(wifi_config_t &conf)
+  {
+    conf.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    conf.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+  }
+
+  // Applies the same preference to credentials stored by an earlier firmware or by the
+  // provisioning API. Must run with the STA idle (esp_wifi_set_config() is refused while it
+  // is connecting), which _startStaAttempt() guarantees by disconnecting first.
+  static void _ensureStrongestApScan()
+  {
+    wifi_config_t conf = {};
+    if (esp_wifi_get_config(WIFI_IF_STA, &conf) != ESP_OK) return;
+    if (conf.sta.ssid[0] == '\0') return; // Nothing stored - nothing to prefer
+    if (conf.sta.scan_method == WIFI_ALL_CHANNEL_SCAN && conf.sta.sort_method == WIFI_CONNECT_AP_BY_SIGNAL) return;
+
+    _preferStrongestAp(conf);
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &conf);
+    if (err != ESP_OK) {
+      LOG_DEBUG("Could not set all-channel scan on the stored credentials (%s) - using the driver default",
+                esp_err_to_name(err));
+    } else {
+      LOG_DEBUG("WiFi scan set to all channels, strongest signal first");
+    }
+  }
+
   // Starts one non-blocking association attempt from the stored credentials. Replaces
   // WiFiManager::autoConnect(), which blocked the task for the whole attempt and, on
   // failure, restarted the device instead of letting it fall back to provisioning.
@@ -1535,6 +1564,7 @@ namespace CustomWifi
       vTaskDelay(pdMS_TO_TICKS(WIFI_STA_DISCONNECT_SETTLE_POLL_MS));
       settledMs += WIFI_STA_DISCONNECT_SETTLE_POLL_MS;
     }
+    _ensureStrongestApScan(); // STA is idle here, so the driver accepts the config write
     bool started = WiFi.STA.begin(true); // Connects from the credentials the driver has stored
 
     // The extended timeout is a one-shot for the first attempt after a power cut, to let
