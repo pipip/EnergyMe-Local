@@ -22,7 +22,6 @@ namespace CustomLog
     static TaskHandle_t _udpTaskHandle = NULL;
     static bool _udpTaskShouldRun = false;
 
-    static void _callbackMqtt(const LogEntry& entry);
     static void _callbackUdp(const LogEntry& entry);
     static int _espLogVprintf(const char* format, va_list args);
 
@@ -122,7 +121,6 @@ namespace CustomLog
     void callbackMultiple(const LogEntry& entry)
     {
         _callbackUdp(entry);
-        _callbackMqtt(entry);
     }
 
     static int _espLogVprintf(const char* format, va_list args) {
@@ -173,13 +171,8 @@ namespace CustomLog
         return true;
     }
 
-    static void _callbackMqtt(const LogEntry& entry)
-    {
-        if (!globalCommunityMode) Mqtt::pushLog(entry);
-    }
-
     // Lazily creates the destination mutex and loads the persisted UDP destination
-    // on the first log callback, mirroring Mqtt::pushLog's lazy queue init - this
+    // on the first log callback, this
     // is what lets _callbackUdp start queuing from the very first LOG_* call
     // instead of dropping everything until CustomLog::begin() runs after WiFi
     // connects (found while investigating a ~6s UDP-log blind spot at boot).

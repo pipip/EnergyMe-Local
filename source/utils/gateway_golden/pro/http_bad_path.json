@@ -1,7 +1,0 @@
-{
-  "status": "REJECTED",
-  "statusReason": {
-    "reasonCode": "BAD_ARGS",
-    "reasonDescription": "path must start with / and contain no spaces or control characters"
-  }
-}

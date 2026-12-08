@@ -1,7 +1,0 @@
-{
-  "status": "FAILED",
-  "statusReason": {
-    "reasonCode": "TIMEOUT",
-    "reasonDescription": "No complete HTTP response header within timeout_ms"
-  }
-}

@@ -27,11 +27,6 @@
 #include "customserver.h"
 #include "led.h"
 #include "modbustcp.h"
-#include "collector.h"
-#include "gateway.h"
-#include "secrets.h"
-#include "tunnel.h"
-#include "mqtt.h"
 #include "custommqtt.h"
 #include "influxdbclient.h"
 #include "issueregistry.h"
@@ -247,7 +242,6 @@ void setup()
   // sessions are bound to the dead interface's address: drop them so they
   // reconnect on the new route, and resync NTP against a server reachable
   // through it. Harmless on Home (the callbacks never fire without Ethernet).
-  CustomEth::onInterfaceChange([](InterfaceArbitration::Interface) { Mqtt::requestReconnect(); });
   CustomEth::onInterfaceChange([](InterfaceArbitration::Interface) { CustomMqtt::requestReconnect(); });
   CustomEth::onInterfaceChange([](InterfaceArbitration::Interface) { CustomTime::requestResync(); });
 
@@ -314,7 +308,6 @@ void setup()
   ModbusTcp::init();
 
   LOG_DEBUG("Setting up server...");
-  if (!globalCommunityMode) Secrets::begin(); // before the REST server can accept a secret
   CustomServer::begin();
   LOG_DEBUG("Server setup done");
   logHeapLedger("web server");
@@ -327,27 +320,10 @@ void setup()
   LOG_DEBUG("Modbus TCP setup done");
   logHeapLedger("modbus tcp");
 
-  if (!globalCommunityMode) {
-    LOG_DEBUG("Setting up LAN gateway...");
-    Collector::begin(); // before the gateway task, which runs its jobs
-    Gateway::begin();
-    LOG_DEBUG("LAN gateway setup done");
-    logHeapLedger("lan gateway");
-
-    LOG_DEBUG("Setting up LAN tunnel...");
-    Tunnel::begin();
-    LOG_DEBUG("LAN tunnel setup done");
-    logHeapLedger("lan tunnel");
-
-    LOG_DEBUG("Setting up MQTT client...");
-    Mqtt::begin();
-    LOG_DEBUG("MQTT client setup done");
-  }
-
   LOG_DEBUG("Setting up Custom MQTT client...");
   CustomMqtt::begin();
   LOG_DEBUG("Custom MQTT client setup done");
-  logHeapLedger("cloud mqtt + custom mqtt");
+  logHeapLedger("custom mqtt");
 
   LOG_DEBUG("Setting up InfluxDB client...");
   InfluxDbClient::begin();

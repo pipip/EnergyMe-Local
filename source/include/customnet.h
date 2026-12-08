@@ -17,7 +17,7 @@ namespace CustomNet
     // associated with an address and past the lwIP settle window. With
     // requireInternet, additionally proves upstream reachability over whichever
     // interface holds the default route.
-    bool isFullyConnected(bool requireInternet = false);
+    bool isFullyConnected();
 
     // "Can anyone reach this device": a station-side interface is up OR the
     // recovery SoftAP is serving. This is what the health check and the boot

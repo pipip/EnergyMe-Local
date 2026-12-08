@@ -15,7 +15,6 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
-#include "awsconfig.h"
 #include "constants.h"
 #include "factory_keys.h"
 #include "globals.h"
@@ -54,14 +53,6 @@ static_assert(sizeof(WIFI_HOSTNAME_PREFIX) + 1 + WIFI_HOSTNAME_DEVICE_ID_LENGTH 
 #define WIFI_FORCE_RECONNECT_DELAY (2 * 1000)      // Delay after forcing reconnection
 #define WIFI_LWIP_STABILIZATION_DELAY (1 * 1000)    // Delay after WiFi connection to allow lwIP network stack to stabilize (prevents DNS/UDP crashes)
 #define SETUP_NETWORK_WAIT_TIMEOUT_MS (60 * 1000)   // How long setup() waits for either interface before starting the rest of the system anyway. Bounds the case where no STA link is possible and no SoftAP subnet is available, which would otherwise block the web server from ever starting
-
-// Connectivity test - TCP connect to public anycast IPs (no DNS lookup needed). Several operators
-// and ports, tried in order until one answers, so a firewall blocking one of them (e.g. outbound
-// DNS to anything but the local resolver) does not make the device think it is offline.
-// 1 s per target keeps the offline worst case at ~3 s (some callers run on async_tcp, 5 s watchdog).
-// lwIP retransmits the first SYN only at 3 s, so a longer timeout would not survive a lost SYN anyway.
-#define CONNECTIVITY_TEST_TIMEOUT_MS (1 * 1000)
-#define CONNECTIVITY_TEST_TARGETS { {"8.8.8.8", 53}, {"1.1.1.1", 443}, {"9.9.9.9", 443} } // Google DNS, Cloudflare DoH, Quad9 DoH
 
 #define MDNS_HOSTNAME "energyme"
 
@@ -118,30 +109,6 @@ struct WifiConfiguration {
     }
 };
 
-// Open Source Telemetry
-// =====================
-// NOTE: Build-time flag ENABLE_OPEN_SOURCE_TELEMETRY controls whether telemetry is sent.
-//       Set -DENABLE_OPEN_SOURCE_TELEMETRY=0 or remove the define to disable.
-// Product is a runtime (factory-NVS) value, not a build flag, so the endpoint is picked
-// at the call site via globalHwProfile->product, like the AWS IoT topics/rules.
-#ifdef ENV_DEV
-#define TELEMETRY_URL_HOME "5jyfvyfmubfr6rw7tx7ozb4foq0hstkk.lambda-url.eu-west-1.on.aws"
-#define TELEMETRY_URL_HOMEPRO "7vamemex2tdwqgp5qfiytsb37m0tcwhr.lambda-url.eu-west-1.on.aws"
-#else
-#define TELEMETRY_URL_HOME "vd2obqbugurdyhbf4iaxrzmk4i0njltb.lambda-url.eu-west-1.on.aws"
-#define TELEMETRY_URL_HOMEPRO "26jgpjiel7qdotp3rkpa7dvui40ynllt.lambda-url.eu-west-1.on.aws"
-#endif
-#define TELEMETRY_PORT 443
-#define TELEMETRY_PATH "/"
-#define TELEMETRY_TIMEOUT_MS (1 * 1000) // Very short timeout since we don't really care about the response
-#define TELEMETRY_JSON_BUFFER_SIZE 512 // Sufficient for {hashed_device_id, firmware_version, sketch_md5}
-#define TELEMETRY_CONNECT_TIMEOUT_MS (10 * 1000) // TCP connect and TLS handshake each
-#define TELEMETRY_MAX_ATTEMPTS 5 // Per boot; a LAN-only install stops trying after these
-#define TELEMETRY_RETRY_INTERVAL_MS (10 * 60 * 1000)
-#define TELEMETRY_TASK_NAME "telemetry_task"
-#define TELEMETRY_TASK_STACK_SIZE (8 * 1024) // One TLS handshake; the MQTT task uses ~6 KB for its own
-#define TELEMETRY_TASK_PRIORITY 1
-
 // One entry of lwIP's resolver list as a raw IPAddress dword, 0 when empty or not IPv4. The
 // list is global (not per netif). A plain memory read, so it is safe from an event callback,
 // where the esp_netif getters behind dnsIP() are not.
@@ -156,7 +123,7 @@ namespace CustomWifi
     bool begin();
     void stop();
     
-    bool isFullyConnected(bool requireInternet = false);
+    bool isFullyConnected();
 
     // True when the SoftAP is up and has an address, so the web server is reachable
     // on it regardless of the STA link.
@@ -211,7 +178,6 @@ namespace CustomWifi
     // Last association failure: reason code and string, SSID, BSSID, RSSI. These were only
     // ever visible through the removed WiFiManager /diagnostic page (D11).
     void getDisconnectDiagnosticsAsJson(JsonDocument &jsonDocument);
-    bool testConnectivity(); // Test actual network connectivity (check gateway and DNS)
     void forceReconnect();   // Force immediate WiFi reconnection
     void notifyWiredStateChanged(); // Wake the WiFi task so the AP/LED follow an Ethernet change at once
 
@@ -224,14 +190,6 @@ namespace CustomWifi
     // such path, so custometh calls this when the wire becomes serviceable. The
     // ESP-IDF responder answers on every netif once running, ETH included.
     bool ensureMdnsStarted();
-
-    // Sends the one-shot anonymous usage ping (hashed device id, firmware version,
-    // sketch MD5) if not already sent this boot. Same story as ensureMdnsStarted:
-    // the WiFi connect path calls this itself; an Ethernet-only device (Pro with
-    // no credentials) has no such path, so custometh calls this when the wire
-    // becomes serviceable. Idempotent and a no-op once ENABLE_OPEN_SOURCE_TELEMETRY
-    // is off or the ping has already gone out.
-    void sendOpenSourceTelemetry();
 
     void resetWifi();
     bool setCredentials(const char* ssid, const char* password); // Set new WiFi credentials and trigger reconnection

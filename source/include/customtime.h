@@ -11,8 +11,9 @@
 #include "utils.h"
 #include "unix_time.h"
 
-// NTP is configured to use the fixed local server 192.168.1.11. The numeric address
-// avoids DNS lookup and no public fallback servers are configured.
+// NTP servers are derived at runtime from the local network only (default gateway and
+// DHCP-provided DNS server, see CustomTime::_configureNtpServers); no public servers.
+
 #define TIME_SYNC_INTERVAL (60 * 60 * 1000)
 #define TIME_SYNC_RETRY_IF_NOT_SYNCHED (60 * 1000)
 
@@ -35,23 +36,25 @@ namespace CustomTime {
 
     uint64_t getUnixTime();
     uint64_t getUnixTimeMilliseconds();
-    void getTimestamp(char* buffer, size_t bufferSize);
     void getTimestampIso(char* buffer, size_t bufferSize);
     void getTimestampIsoRoundedToHour(char* buffer, size_t bufferSize);
     void getCurrentDateIso(char* buffer, size_t bufferSize);
     void getDateIsoOffset(char *outBuf, size_t outBufLen, int offsetDays);
     // UTC date of the nearest hour (+ offsetDays): the date an hourly save belongs to
     void getDateIsoOfNearestHour(char* buffer, size_t bufferSize, int offsetDays = 0);
-    void timestampFromUnix(time_t unixSeconds, char* buffer, size_t bufferSize);
-    void timestampIsoFromUnix(time_t unixSeconds, char* buffer, size_t bufferSize);
 
     uint64_t getMillisecondsUntilNextHour();
+
+    void timestampIsoFromUnix(time_t unix, char* buffer, size_t bufferSize);
+
     bool isUnixTimeValid(uint64_t unixTime, bool isMilliseconds = true);
 
-    // Manual clock synchronization for offline use. The build floor still applies after a reboot.
+    // Manual time sync for devices without internet connectivity. Only lowers the time floor
+    // (TimeFloor::onManualSet); the build floor still applies after a reboot.
     bool setUnixTime(uint64_t unixSeconds);
 
-    // Forces the next local NTP sync attempt immediately (e.g. after interface failover).
+    // Forces the next sync check to run immediately. Called on interface failover:
+    // the gateway-derived NTP server belongs to the old interface until then.
     void requestResync();
 
     // Writes a floor raised by NTP to NVS. Not done in isTimeSynched(), whose callers include

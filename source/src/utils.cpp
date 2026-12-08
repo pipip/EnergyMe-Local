@@ -5,8 +5,6 @@
 #include "app_image_descriptor.h"
 #include "backoff_schedule.h"
 #include "custometh.h"
-#include "gateway.h"
-#include "tunnel.h"
 #include "offlineenergy.h"
 #include "duration_format.h"
 #include "sha256_hex.h"
@@ -267,10 +265,6 @@ void populateSystemDynamicInfo(SystemDynamicInfo& info) {
     }
 
     // Tasks
-    if (!globalCommunityMode) {
-        info.mqttTaskInfo = Mqtt::getMqttTaskInfo();
-        info.mqttOtaTaskInfo = Mqtt::getMqttOtaTaskInfo();
-    }
     info.customMqttTaskInfo = CustomMqtt::getTaskInfo();
     info.customServerHealthCheckTaskInfo = CustomServer::getHealthCheckTaskInfo();
     info.customServerOtaTimeoutTaskInfo = CustomServer::getOtaTimeoutTaskInfo();
@@ -284,10 +278,8 @@ void populateSystemDynamicInfo(SystemDynamicInfo& info) {
     info.ade7953MeterReadingTaskInfo = Ade7953::getMeterReadingTaskInfo();
     info.ade7953EnergySaveTaskInfo = Ade7953::getEnergySaveTaskInfo();
     info.ade7953HourlyCsvTaskInfo = Ade7953::getHourlyCsvTaskInfo();
-    info.ade7953GridSamplerTaskInfo = Ade7953::getGridSamplerTaskInfo();
     info.maintenanceTaskInfo = getMaintenanceTaskInfo();
     info.issueRegistryTaskInfo = IssueRegistry::getTaskInfo();
-    if (!globalCommunityMode) info.tunnelTaskInfo = Tunnel::getTaskInfo();
 
     LOG_DEBUG("Dynamic system info populated");
 }
@@ -469,8 +461,6 @@ void systemDynamicInfoToJson(SystemDynamicInfo& info, JsonDocument &doc) {
         doc["tasks"][name]["staleMs"] = (t.lastTickMillis == 0) ? 0ULL : (nowMs - t.lastTickMillis);
     };
 
-    addTask("mqtt", info.mqttTaskInfo);
-    addTask("mqttOta", info.mqttOtaTaskInfo);
     addTask("customMqtt", info.customMqttTaskInfo);
     addTask("customServerHealthCheck", info.customServerHealthCheckTaskInfo);
     addTask("customServerOtaTimeout", info.customServerOtaTimeoutTaskInfo);
@@ -478,21 +468,19 @@ void systemDynamicInfoToJson(SystemDynamicInfo& info, JsonDocument &doc) {
     addTask("influxDb", info.influxDbTaskInfo);
     addTask("crashMonitor", info.crashMonitorTaskInfo);
     addTask("buttonHandler", info.buttonHandlerTaskInfo);
-    addTask("tunnel", info.tunnelTaskInfo);
     addTask("udpLog", info.udpLogTaskInfo);
     addTask("customWifi", info.customWifiTaskInfo);
     if (globalHwProfile->hasEthernet) addTask("customEth", info.customEthTaskInfo);
     addTask("ade7953MeterReading", info.ade7953MeterReadingTaskInfo);
     addTask("ade7953EnergySave", info.ade7953EnergySaveTaskInfo);
     addTask("ade7953HourlyCsv", info.ade7953HourlyCsvTaskInfo);
-    addTask("ade7953GridSampler", info.ade7953GridSamplerTaskInfo);
     addTask("maintenance", info.maintenanceTaskInfo);
     addTask("issueRegistry", info.issueRegistryTaskInfo);
 
     // Tasks the firmware does not own (libraries, core, IDF): only the stack low-water mark is
     // known. Looked up by name, so a task that does not exist on this product is left out.
     static const char *const systemTaskNames[] = {"AdvancedLogTask", "async_tcp", "arduino_events", "tiT",
-                                                  "sys_evt", "esp_timer", "wifi", "w5500_tsk", "ipc0", "ipc1", "gateway_task"};
+                                                  "sys_evt", "esp_timer", "wifi", "w5500_tsk", "ipc0", "ipc1"};
     for (const char *name : systemTaskNames) {
         TaskHandle_t handle = xTaskGetHandle(name);
         if (handle != NULL) doc["systemTasks"][name]["minimumFreeStack"] = (uint32_t)uxTaskGetStackHighWaterMark(handle);
@@ -709,9 +697,6 @@ static void _restartTask(void* parameter) {
     CustomServer::stop();
     Ade7953::stop();
     ModbusTcp::stop();
-    if (!globalCommunityMode) Mqtt::stop();
-    if (!globalCommunityMode) Gateway::stop();
-    if (!globalCommunityMode) Tunnel::stop();
     LOG_DEBUG("Services stopped");
 
     // 3. Close log file (if this blocks, failsafe timer will restart us)
@@ -1307,30 +1292,6 @@ void clearAllPreferences(bool keepWifi) {
     }
 
     LOG_WARNING("Cleared %ld preferences (factory/device-specific data preserved)", clearedCount);
-}
-
-bool probeTcp(const char* host, uint16_t port, uint32_t timeoutMs) {
-    WiFiClient client;
-    // setTimeout() is only the read timeout; connect() would keep NetworkClient's 3 s default
-    if (!client.connect(host, port, (int32_t)timeoutMs)) return false;
-    client.stop();
-    return true;
-}
-
-bool probeInternet(const char** reachedHost, uint16_t* reachedPort) {
-    struct Target { const char* host; uint16_t port; };
-    static const Target targets[] = CONNECTIVITY_TEST_TARGETS;
-
-    for (const Target& target : targets) {
-        if (!probeTcp(target.host, target.port, CONNECTIVITY_TEST_TIMEOUT_MS)) {
-            LOG_DEBUG("Internet probe: %s:%u unreachable", target.host, target.port);
-            continue;
-        }
-        if (reachedHost) *reachedHost = target.host;
-        if (reachedPort) *reachedPort = target.port;
-        return true;
-    }
-    return false;
 }
 
 void getDeviceId(char* deviceId, size_t maxLength) {

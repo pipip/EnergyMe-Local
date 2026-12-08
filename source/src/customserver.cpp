@@ -4,17 +4,11 @@
 #include "customserver.h"
 #include "bootrecovery.h"
 #include "setupcheck.h"
-#include "collector.h"
-#include "gateway.h"
-#include "gateway_executor.h"
-#include "secrets.h"
-#include "tunnel.h"
 #include "app_image_descriptor.h"
 #include "custometh.h"
 #include "modbustcp.h" // Local integrations are started/stopped to follow the STA link
 #include "taskprofiler.h"
 #include "duration_format.h"
-#include "shadow.h"
 #include "factory_keys.h"
 #include <Preferences.h>
 #include "nvs.h"
@@ -130,7 +124,6 @@ namespace CustomServer
     static void _serveRestoreEndpoints();
     static void _serveFileEndpoints();
 #ifdef ENV_DEV
-    static void _serveShadowDevEndpoints();
     static void _serveCrashTestEndpoints();
     static void __attribute__((noinline)) _crashTestStackOverflow(uint32_t depth);
     static void _serveNvsDebugEndpoints();
@@ -145,8 +138,6 @@ namespace CustomServer
     static void _serveOtaUploadEndpoint();
     static void _serveOtaStatusEndpoint();
     static void _serveOtaRollbackEndpoint();
-    [[maybe_unused]] static bool _fetchGitHubReleaseInfo(JsonDocument &doc); // Unused in the community build (see update-info)
-    static void _serveFirmwareStatusEndpoint();
     static void _handleOtaUploadComplete(AsyncWebServerRequest *request);
     static void _handleOtaUploadData(AsyncWebServerRequest *request, const String& filename, 
                                    size_t index, uint8_t *data, size_t len, bool final);
@@ -940,8 +931,8 @@ namespace CustomServer
                 SpiRamAllocator allocator;
                 JsonDocument doc(&allocator);
                 doc.set(json);
-                if (!doc.is<JsonObject>() || (!doc["cloudServices"].isNull() && !doc["cloudServices"].is<bool>())) {
-                    _sendErrorResponse(request, HTTP_CODE_BAD_REQUEST, "Invalid JSON structure. Expected: {\"cloudServices\": true/false}");
+                if (!doc.is<JsonObject>()) {
+                    _sendErrorResponse(request, HTTP_CODE_BAD_REQUEST, "Invalid JSON structure");
                     return;
                 }
                 if (BootRecovery::meterPassive()) {
@@ -952,11 +943,6 @@ namespace CustomServer
                 if (!SetupCheck::completeSetup(first)) {
                     _sendErrorResponse(request, HTTP_CODE_INTERNAL_SERVER_ERROR, "Could not store the setup completion");
                     return;
-                }
-                // The cloud was held during setup: store the choice made there and start it.
-                if (!globalCommunityMode) {
-                    const bool cloud = doc["cloudServices"].is<bool>() ? doc["cloudServices"].as<bool>() : Mqtt::isCloudServicesEnabled();
-                    Mqtt::setCloudServicesEnabled(cloud);
                 }
                 LOG_INFO("Setup %s via API", first ? "completed" : "completed again");
                 _sendSuccessResponse(request, "Setup completed");
@@ -1032,7 +1018,6 @@ namespace CustomServer
         _serveOtaEndpoints();
         _serveAde7953Endpoints();
 #ifdef ENV_DEV
-        _serveShadowDevEndpoints();
         _serveCrashTestEndpoints();
         _serveNvsDebugEndpoints();
 #endif
@@ -1507,7 +1492,6 @@ namespace CustomServer
         _serveOtaUploadEndpoint();
         _serveOtaStatusEndpoint();
         _serveOtaRollbackEndpoint();
-        _serveFirmwareStatusEndpoint();
     }
 
     static void _serveOtaUploadEndpoint()
@@ -2023,117 +2007,6 @@ namespace CustomServer
         });
     }
 
-    static bool _fetchGitHubReleaseInfo(JsonDocument &doc)
-    {
-        // Caller already checked connectivity; not repeated since this runs on async_tcp (watchdog)
-        HTTPClient http;
-        http.begin(GITHUB_API_LATEST_RELEASE_URL);
-        http.addHeader("User-Agent", "EnergyMe-Home-ESP32");
-        http.addHeader("Accept", "application/vnd.github.v3+json");
-
-        // Reset watchdog before network call
-        int httpCode = http.GET();
-
-        if (httpCode != HTTP_CODE_OK) {
-            LOG_WARNING("GitHub API request failed with code: %d", httpCode);
-            http.end();
-            return false;
-        }
-
-        // Parse GitHub API response - reset before and after data fetch
-        String response = http.getString();
-        http.end();
-
-
-        // Create the JSON document for parsing the response (different from the function argument doc)
-        SpiRamAllocator allocator;
-        JsonDocument responseDoc(&allocator);
-
-        DeserializationError error = deserializeJson(responseDoc, response);
-        if (error) {
-            LOG_WARNING("Failed to parse GitHub API response: %s", error.c_str());
-            return false;
-        }
-
-        if (!responseDoc.is<JsonObject>()) {
-            LOG_WARNING("Invalid GitHub API response: expected object");
-            return false;
-        }
-
-        // /releases/latest returns the newest published release repo-wide and already
-        // excludes drafts and prereleases, so no filtering loop is needed here.
-        JsonObject release = responseDoc.as<JsonObject>();
-
-        const char* tagName = release["tag_name"].as<const char*>();
-        if (!tagName) {
-            LOG_WARNING("No tag_name in GitHub latest release response");
-            return false;
-        }
-
-        const char* releaseDate = release["published_at"].as<const char*>();
-        const char* changelog = release["html_url"].as<const char*>();
-        const char* downloadUrl = nullptr;
-
-        // Releases carry one .bin per product: pick the asset whose token matches the
-        // running product, never simply the first match (the Home token is a substring
-        // of the Pro token, so productFromArtifactName resolves Pro first).
-        for (JsonObject asset : release["assets"].as<JsonArray>()) {
-            const char* name = asset["name"].as<const char*>();
-            if (name == nullptr) continue;
-            // The application image only: a release also carries <name>_bootloader.bin and
-            // <name>_partitions.bin under the same product token.
-            size_t nameLength = strlen(name);
-            if (nameLength < 4 || strcmp(name + nameLength - 4, ".bin") != 0) continue;
-            if (strstr(name, "bootloader") != nullptr || strstr(name, "partitions") != nullptr) continue;
-            ProductLine assetProduct;
-            if (productFromArtifactName(name, assetProduct) && assetProduct == globalHwProfile->product) {
-                downloadUrl = asset["browser_download_url"].as<const char*>();
-                break;
-            }
-        }
-
-        // Compare versions to determine if update is available
-        bool isLatest = compareVersions(FIRMWARE_BUILD_VERSION, tagName) >= 0;
-        doc["isLatest"] = isLatest;
-
-        // Only populate update fields when a newer version is available
-        if (!isLatest) {
-            doc["availableVersion"] = tagName;
-            if (releaseDate) doc["releaseDate"] = releaseDate;
-            if (downloadUrl) doc["updateUrl"] = downloadUrl;
-            if (changelog) doc["changelogUrl"] = changelog;
-        }
-
-        LOG_DEBUG("GitHub release info fetched: version=%s, isLatest=%s",
-                 tagName, isLatest ? "true" : "false");
-
-        return true;
-    }
-
-    static void _serveFirmwareStatusEndpoint()
-    {
-        // Get firmware update information
-        server.on("/api/v1/firmware/update-info", HTTP_GET, [](AsyncWebServerRequest *request)
-                  {
-            SpiRamAllocator allocator;
-            JsonDocument doc(&allocator);
-            
-            // Get current firmware info
-            doc["currentVersion"] = FIRMWARE_BUILD_VERSION;
-            doc["buildDate"] = FIRMWARE_BUILD_DATE;
-
-            // Community build: never touch the network here. This handler runs on the async_tcp
-            // task, which is watched (5 s). On a network without internet the connectivity probe
-            // (three TCP connects) plus the GitHub HTTPS request blocked that task for longer than
-            // the watchdog allows, and the dashboard and update page both call this endpoint on load -
-            // the cause of the repeated "Task watchdog" panics. The device is meant to run offline,
-            // so report "up to date"; releases are linked from the update page instead.
-            doc["isLatest"] = true;
-
-            _sendJsonResponse(request, doc);
-        });
-    }
-
     // === SYSTEM MANAGEMENT ENDPOINTS ===
     static void _serveSystemEndpoints()
     {
@@ -2292,15 +2165,6 @@ namespace CustomServer
             }
             _sendSuccessResponse(request, "Leaving recovery mode. Device will restart.");
             setRestartSystem("Recovery mode exit requested via API"); });
-
-        // Check if secrets exist
-        server.on("/api/v1/system/secrets", HTTP_GET, [](AsyncWebServerRequest *request)
-                  {
-            SpiRamAllocator allocator;
-            JsonDocument doc(&allocator);
-
-            doc["hasSecrets"] = !globalCommunityMode;
-            _sendJsonResponse(request, doc); });
 
         // Get system time
         server.on("/api/v1/system/time", HTTP_GET, [](AsyncWebServerRequest *request)
@@ -2847,137 +2711,6 @@ namespace CustomServer
         return payload;
     }
 
-    // Dev-only: feed a synthetic shadow delta through the real inbound path
-    // (routeMessage -> task drain -> ApplyFn -> ack publish) so the apply logic
-    // can be exercised on hardware without a cloud desired-state writer. Never
-    // compiled into the production firmware.
-    // Body: {"name":"system","doc":{"version":1,"state":{"led_brightness":20}}}
-    static void _serveShadowDevEndpoints() {
-        static AsyncCallbackJsonWebHandler *injectShadowDeltaHandler = new AsyncCallbackJsonWebHandler(
-            "/api/v1/shadow/inject-delta",
-            [](AsyncWebServerRequest *request, JsonVariant &json)
-            {
-                if (!_validateRequest(request, "POST", HTTP_MAX_CONTENT_LENGTH_ADE7953_CHANNEL_DATA * MAX_CHANNEL_COUNT)) return;
-
-                const char *name = json["name"].as<const char *>();
-                if (!name || json["doc"].isNull()) {
-                    _sendErrorResponse(request, HTTP_CODE_BAD_REQUEST, "Body requires 'name' and 'doc'");
-                    return;
-                }
-
-                char *payload = _jsonVariantToPsramString(request, json["doc"]);
-                if (!payload) return;
-
-                bool ok = Shadow::injectDelta(name, payload);
-                free(payload);
-
-                if (ok) _sendSuccessResponse(request, "Synthetic shadow delta injected");
-                else _sendErrorResponse(request, HTTP_CODE_BAD_REQUEST, "Unknown shadow name");
-            });
-        server.addHandler(injectShadowDeltaHandler);
-
-        // Dev-only: inject a synthetic IoT Command execution through the real
-        // handler (no cloud dispatcher needed). The device acts on the operation;
-        // the response publish targets a synthetic execution id.
-        // Body: {"executionId":"dev-1","payload":{"operation":"energy_reset","channels":[3]}}
-        static AsyncCallbackJsonWebHandler *injectCommandHandler = new AsyncCallbackJsonWebHandler(
-            "/api/v1/shadow/inject-command",
-            [](AsyncWebServerRequest *request, JsonVariant &json)
-            {
-                if (!_validateRequest(request, "POST", HTTP_MAX_CONTENT_LENGTH_INJECT_COMMAND)) return;
-
-                const char *execId = json["executionId"].as<const char *>();
-                if (!execId || json["payload"].isNull()) {
-                    _sendErrorResponse(request, HTTP_CODE_BAD_REQUEST, "Body requires 'executionId' and 'payload'");
-                    return;
-                }
-
-                char *payload = _jsonVariantToPsramString(request, json["payload"]);
-                if (!payload) return;
-
-                Mqtt::injectCommandExecution(execId, payload);
-                free(payload);
-                _sendSuccessResponse(request, "Synthetic command injected");
-            });
-        server.addHandler(injectCommandHandler);
-
-        // Dev-only: inject a synthetic AWS IoT job execution document so the OTA
-        // download path can be driven with an arbitrary (unreachable, refused, or
-        // real) firmware URL without minting a job. The body IS the notify-next
-        // payload, so the real validator and version guard run unchanged.
-        // Body: {"execution":{"jobId":"dev-1","jobDocument":{"operation":"ota_update",
-        //        "force":true,"firmware":{"url":"https://...","version":"9.9.9"}}}}
-        static AsyncCallbackJsonWebHandler *injectJobHandler = new AsyncCallbackJsonWebHandler(
-            "/api/v1/ota/inject-job",
-            [](AsyncWebServerRequest *request, JsonVariant &json)
-            {
-                if (!_validateRequest(request, "POST", HTTP_MAX_CONTENT_LENGTH_ADE7953_CHANNEL_DATA * MAX_CHANNEL_COUNT)) return;
-
-                if (json["execution"].isNull()) {
-                    _sendErrorResponse(request, HTTP_CODE_BAD_REQUEST, "Body requires an 'execution' object");
-                    return;
-                }
-
-                char *payload = _jsonVariantToPsramString(request, json);
-                if (!payload) return;
-
-                Mqtt::injectJobExecution(payload);
-                free(payload);
-                _sendSuccessResponse(request, "Synthetic job execution injected");
-            });
-        server.addHandler(injectJobHandler);
-
-        LOG_DEBUG("Registered dev-only shadow delta + command + job injection endpoints");
-    }
-
-    static const char* _nvsTypeToString(nvs_type_t type) {
-        switch (type) {
-            case NVS_TYPE_U8:   return "u8";
-            case NVS_TYPE_I8:   return "i8";
-            case NVS_TYPE_U16:  return "u16";
-            case NVS_TYPE_I16:  return "i16";
-            case NVS_TYPE_U32:  return "u32";
-            case NVS_TYPE_I32:  return "i32";
-            case NVS_TYPE_U64:  return "u64";
-            case NVS_TYPE_I64:  return "i64";
-            case NVS_TYPE_STR:  return "str";
-            case NVS_TYPE_BLOB: return "blob";
-            default:            return "unknown";
-        }
-    }
-
-    // Keys never returned by value (only presence/type) - private key material,
-    // certs and anything whose name marks it as a credential. Matched on the key
-    // name rather than an explicit allowlist so a newly added password key is
-    // redacted by default instead of leaking until someone remembers it: the
-    // endpoint is gated by the very admin password it would otherwise hand out.
-    static bool _isNvsValueSensitive(const char* key) {
-        static const char* const SENSITIVE_FRAGMENTS[] = {
-            "pass", "pwd", "token", "secret", "key", "cert", "cred"
-        };
-
-        char lowered[NVS_NAME_BUFFER_SIZE];
-        size_t i = 0;
-        for (; key[i] != '\0' && i < sizeof(lowered) - 1; i++) {
-            char c = key[i];
-            lowered[i] = (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
-        }
-        lowered[i] = '\0';
-
-        for (size_t f = 0; f < sizeof(SENSITIVE_FRAGMENTS) / sizeof(SENSITIVE_FRAGMENTS[0]); f++) {
-            if (strstr(lowered, SENSITIVE_FRAGMENTS[f]) != nullptr) return true;
-        }
-        return false;
-    }
-
-    // Dev-only: generic NVS namespace/key browser and editor, for inspecting and
-    // recovering bench devices without a full manufacturing reflash.
-    // GET    /api/v1/debug/nvs/namespaces                 -> [{"namespace":"factory_ns","entryCount":3}, ...]
-    // GET    /api/v1/debug/nvs/entries?namespace=X         -> [{"key":"pcb_revision","type":"str","value":"v5.0"}, ...]
-    // POST   /api/v1/debug/nvs/entry {"namespace":"factory_ns","key":"pcb_revision","type":"string","value":"v5.0"}
-    //        type: string (default) | i32 | u32 | i64 | u64 | float | bool
-    // DELETE /api/v1/debug/nvs/entry?namespace=X&key=Y
-    // DELETE /api/v1/debug/nvs/namespace?namespace=X       -> clears every key in the namespace
     static void _serveNvsDebugEndpoints() {
         server.on("/api/v1/debug/nvs/namespaces", HTTP_GET, [](AsyncWebServerRequest *request)
                   {
@@ -3300,21 +3033,6 @@ namespace CustomServer
             _sendSuccessResponse(request, untilStage == 0 ? "Boot crash disarmed" : "Boot crash armed, restart to start the loop"); });
 
         LOG_DEBUG("Registered dev-only crash test endpoints: null-deref, abort, stack-overflow, int-wdt, boot-crash");
-
-        // Bench aid for the offline energy buffer: drops the cloud session and keeps it down
-        // for `seconds` (0 ends it), without touching the LAN the web UI and tunnel use
-        server.on("/api/v1/debug/mqtt/outage", HTTP_POST, [](AsyncWebServerRequest *request)
-                  {
-            if (!_validateRequest(request, "POST")) return;
-
-            long seconds = request->hasParam("seconds") ? request->getParam("seconds")->value().toInt() : -1;
-            if (seconds < 0 || seconds > 24L * 60 * 60) {
-                _sendErrorResponse(request, HTTP_CODE_BAD_REQUEST, "seconds must be 0..86400");
-                return;
-            }
-            Mqtt::simulateCloudOutage((uint32_t)seconds);
-            _sendSuccessResponse(request, "Simulated cloud outage set");
-        });
     }
 #endif
 
@@ -3980,228 +3698,6 @@ namespace CustomServer
             LOG_DEBUG("Waveform data retrieved via API");
             _sendJsonResponse(request, doc);
         });
-
-        // Get cloud services status
-        server.on("/api/v1/mqtt/cloud-services", HTTP_GET, [](AsyncWebServerRequest *request)
-                  {
-            SpiRamAllocator allocator;
-            JsonDocument doc(&allocator);
-            
-            doc["enabled"] = !globalCommunityMode && Mqtt::isCloudServicesEnabled();
-
-            _sendJsonResponse(request, doc);
-        });
-
-        // Set cloud services status
-        static AsyncCallbackJsonWebHandler *setCloudServicesHandler = new AsyncCallbackJsonWebHandler(
-            "/api/v1/mqtt/cloud-services",
-            [](AsyncWebServerRequest *request, JsonVariant &json)
-            {
-                if (!_validateRequest(request, "PUT", HTTP_MAX_CONTENT_LENGTH_MQTT_CLOUD_SERVICES)) return;
-                if (globalCommunityMode) { // after the mutex is taken: _sendErrorResponse releases it
-                    _sendErrorResponse(request, HTTP_CODE_FORBIDDEN, "Cloud services are not available in community mode");
-                    return;
-                }
-
-                SpiRamAllocator allocator;
-                JsonDocument doc(&allocator);
-                doc.set(json);
-
-                // Validate JSON structure
-                if (!doc.is<JsonObject>() || !doc["enabled"].is<bool>())
-                {
-                    _sendErrorResponse(request, HTTP_CODE_BAD_REQUEST, "Invalid JSON structure. Expected: {\"enabled\": true/false}");
-                    return;
-                }
-
-                bool enabled = doc["enabled"];
-                Mqtt::setCloudServicesEnabled(enabled);
-
-                LOG_INFO("Cloud services %s via API", enabled ? "enabled" : "disabled");
-                _sendSuccessResponse(request, enabled ? "Cloud services enabled successfully" : "Cloud services disabled successfully");
-            });
-        server.addHandler(setCloudServicesHandler);
-
-        // LAN gateway switch (openspec capability: lan-gateway). Same setter as the
-        // system shadow's gateway_enabled, so either side can flip it. REST only, as
-        // an emergency kill switch: the gateway is a cloud feature (the cloud owns the
-        // device catalogue and sends every command), so the web UI deliberately has
-        // no toggle for it. Decided 2026-10-28.
-        server.on("/api/v1/gateway", HTTP_GET, [](AsyncWebServerRequest *request)
-                  {
-            SpiRamAllocator allocator;
-            JsonDocument doc(&allocator);
-            doc["enabled"] = !globalCommunityMode && Gateway::isEnabled();
-            doc["tunnel"] = !globalCommunityMode && Tunnel::isEnabled();
-            if (globalCommunityMode) doc["tunnel_active"] = nullptr;
-            else Tunnel::activeToJson(doc.as<JsonObject>(), "tunnel_active");
-            GatewayExec::grantsToJson(doc["write_grants"].to<JsonArray>());
-            _sendJsonResponse(request, doc);
-        });
-
-        static AsyncCallbackJsonWebHandler *setGatewayHandler = new AsyncCallbackJsonWebHandler(
-            "/api/v1/gateway",
-            [](AsyncWebServerRequest *request, JsonVariant &json)
-            {
-                if (globalCommunityMode) {
-                    _sendErrorResponse(request, HTTP_CODE_FORBIDDEN, "The LAN gateway is not available in community mode");
-                    return;
-                }
-                if (!_validateRequest(request, "PUT", HTTP_MAX_CONTENT_LENGTH_GATEWAY)) return;
-
-                // "enabled" (gateway), "tunnel" and/or "write_grants" (the whole list,
-                // same setter as the system shadow). Turning either switch off closes an
-                // open tunnel session at once (the tunnel task polls both switches).
-                bool hasEnabled = json["enabled"].is<bool>();
-                bool hasTunnel = json["tunnel"].is<bool>();
-                bool hasGrants = json["write_grants"].is<JsonArray>();
-                if (!json.is<JsonObject>() || (!hasEnabled && !hasTunnel && !hasGrants) ||
-                    (!json["enabled"].isNull() && !hasEnabled) || (!json["tunnel"].isNull() && !hasTunnel) ||
-                    (!json["write_grants"].isNull() && !hasGrants))
-                {
-                    _sendErrorResponse(request, HTTP_CODE_BAD_REQUEST, "Invalid JSON structure. Expected: {\"enabled\": true/false, \"tunnel\": true/false, \"write_grants\": [...]} (any of them)");
-                    return;
-                }
-
-                if (hasGrants) {
-                    char error[160] = "";
-                    if (!GatewayExec::setGrants(json["write_grants"].as<JsonArrayConst>(), error, sizeof(error))) {
-                        _sendErrorResponse(request, HTTP_CODE_BAD_REQUEST, error);
-                        return;
-                    }
-                }
-
-                if (hasEnabled && !Gateway::setEnabled(json["enabled"].as<bool>())) {
-                    _sendErrorResponse(request, HTTP_CODE_INTERNAL_SERVER_ERROR, "Could not persist the LAN gateway switch");
-                    return;
-                }
-                if (hasTunnel && !Tunnel::setEnabled(json["tunnel"].as<bool>())) {
-                    _sendErrorResponse(request, HTTP_CODE_INTERNAL_SERVER_ERROR, "Could not persist the LAN tunnel switch");
-                    return;
-                }
-
-                _sendSuccessResponse(request, "LAN gateway settings updated");
-            });
-        server.addHandler(setGatewayHandler);
-
-        // LAN collector switch and status (openspec capability: lan-collector). Same
-        // setter as the collector shadow's `enabled`; jobs are defined by the cloud only.
-        server.on("/api/v1/collector", HTTP_GET, [](AsyncWebServerRequest *request)
-                  {
-            if (globalCommunityMode) {
-                _sendErrorResponse(request, HTTP_CODE_FORBIDDEN, "The LAN collector is not available in community mode");
-                return;
-            }
-            SpiRamAllocator allocator;
-            JsonDocument doc(&allocator);
-            if (Collector::statusToJson(nullptr, doc.to<JsonObject>()) != Collector::StatusResult::OK) {
-                _sendErrorResponse(request, HTTP_CODE_SERVICE_UNAVAILABLE, "Collector status busy, retry");
-                return;
-            }
-            doc["gateway_enabled"] = Gateway::isEnabled();
-            _sendJsonResponse(request, doc);
-        });
-
-        static AsyncCallbackJsonWebHandler *setCollectorHandler = new AsyncCallbackJsonWebHandler(
-            "/api/v1/collector",
-            [](AsyncWebServerRequest *request, JsonVariant &json)
-            {
-                if (globalCommunityMode) {
-                    _sendErrorResponse(request, HTTP_CODE_FORBIDDEN, "The LAN collector is not available in community mode");
-                    return;
-                }
-                if (!_validateRequest(request, "PUT", HTTP_MAX_CONTENT_LENGTH_GATEWAY)) return;
-                if (!json.is<JsonObject>() || !json["enabled"].is<bool>()) {
-                    _sendErrorResponse(request, HTTP_CODE_BAD_REQUEST, "Invalid JSON structure. Expected: {\"enabled\": true/false}");
-                    return;
-                }
-                if (!Collector::setEnabled(json["enabled"].as<bool>())) {
-                    _sendErrorResponse(request, HTTP_CODE_INTERNAL_SERVER_ERROR, "Could not persist the LAN collector switch");
-                    return;
-                }
-                _sendSuccessResponse(request, "LAN collector settings updated");
-            });
-        server.addHandler(setCollectorHandler);
-
-        // Gateway secrets (openspec capability: gateway-secrets): write-only on the LAN,
-        // behind the digest auth. GET returns metadata only, never a value or its length.
-        server.on("/api/v1/secrets", HTTP_GET, [](AsyncWebServerRequest *request)
-                  {
-            if (globalCommunityMode) {
-                _sendErrorResponse(request, HTTP_CODE_FORBIDDEN, "Gateway secrets are not available in community mode");
-                return;
-            }
-            SpiRamAllocator allocator;
-            JsonDocument doc(&allocator);
-            if (!Secrets::metadataToJson(doc.to<JsonObject>())) {
-                _sendErrorResponse(request, HTTP_CODE_SERVICE_UNAVAILABLE, "Secret store busy, retry");
-                return;
-            }
-            _sendJsonResponse(request, doc);
-        });
-
-        server.on("/api/v1/secrets", HTTP_DELETE, [](AsyncWebServerRequest *request)
-                  {
-            if (globalCommunityMode) {
-                _sendErrorResponse(request, HTTP_CODE_FORBIDDEN, "Gateway secrets are not available in community mode");
-                return;
-            }
-            if (!_validateRequest(request, "DELETE")) return;
-            if (!request->hasParam("name")) {
-                _sendErrorResponse(request, HTTP_CODE_BAD_REQUEST, "Missing 'name' query parameter");
-                return;
-            }
-            char name[SecretsLogic::SECRET_NAME_MAX + 2];
-            snprintf(name, sizeof(name), "%s", request->getParam("name")->value().c_str());
-            Secrets::Outcome outcome;
-            if (!Secrets::removeLocal(name, outcome)) {
-                _sendErrorResponse(request, strcmp(outcome.status, "REJECTED") == 0 ? HTTP_CODE_BAD_REQUEST : HTTP_CODE_INTERNAL_SERVER_ERROR,
-                                   outcome.reasonDetail);
-                return;
-            }
-            SpiRamAllocator allocator;
-            JsonDocument doc(&allocator);
-            doc["deleted"] = outcome.deleted;
-            _sendJsonResponse(request, doc);
-            releaseMutex(&_apiMutex); // taken by _validateRequest; only the success/error helpers release it
-        });
-
-        static AsyncCallbackJsonWebHandler *setSecretHandler = new AsyncCallbackJsonWebHandler(
-            "/api/v1/secrets",
-            [](AsyncWebServerRequest *request, JsonVariant &json)
-            {
-                if (globalCommunityMode) {
-                    _sendErrorResponse(request, HTTP_CODE_FORBIDDEN, "Gateway secrets are not available in community mode");
-                    return;
-                }
-                if (request->contentLength() > HTTP_MAX_CONTENT_LENGTH_SECRETS) {
-                    _sendErrorResponse(request, HTTP_CODE_BAD_REQUEST, "Body larger than 1024 bytes");
-                    return;
-                }
-                if (!_validateRequest(request, "PUT", HTTP_MAX_CONTENT_LENGTH_SECRETS)) return;
-                JsonString value = json["value"].as<JsonString>(); // size() keeps an embedded NUL for the value rule to refuse
-                if (!json["name"].is<const char *>() || !json["ip"].is<const char *>() || !json["port"].is<int64_t>() || !json["value"].is<const char *>() ||
-                    !json["mac"].isNull()) {
-                    _sendErrorResponse(request, HTTP_CODE_BAD_REQUEST, "Expected {\"name\", \"ip\", \"port\", \"value\"}, no mac");
-                    return;
-                }
-                Secrets::Outcome outcome;
-                if (!Secrets::setLocal(json["name"].as<const char *>(), json["ip"].as<const char *>(), json["port"].as<int64_t>(),
-                                       (const uint8_t *)value.c_str(), value.size(), outcome)) {
-                    int code = strcmp(outcome.status, "REJECTED") != 0 ? HTTP_CODE_INTERNAL_SERVER_ERROR
-                               : (outcome.reasonCode != nullptr && strcmp(outcome.reasonCode, "SECRET_STORE_FULL") == 0) ? HTTP_CODE_CONFLICT
-                                                                                                                         : HTTP_CODE_BAD_REQUEST;
-                    _sendErrorResponse(request, code, outcome.reasonDetail[0] != '\0' ? outcome.reasonDetail : outcome.reasonCode);
-                    return;
-                }
-                SpiRamAllocator allocator;
-                JsonDocument doc(&allocator);
-                doc["name"] = outcome.name;
-                doc["set_at"] = outcome.setAt;
-                _sendJsonResponse(request, doc);
-                releaseMutex(&_apiMutex);
-            });
-        server.addHandler(setSecretHandler);
     }
 
     // === INFLUXDB ENDPOINTS ===

@@ -10,7 +10,6 @@
 #include <freertos/queue.h>
 
 // Project includes
-#include "mqtt.h"
 #include "customwifi.h"
 #include "customnet.h"
 #include "structs.h"

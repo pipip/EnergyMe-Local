@@ -397,13 +397,6 @@ class EnergyMeAPI {
     }
 
     /**
-     * Get firmware update info
-     */
-    async getFirmwareUpdateInfo() {
-        return this.get('firmware/update-info');
-    }
-
-    /**
      * Get crash info
      */
     async getCrashInfo() {
@@ -583,13 +576,6 @@ class EnergyMeAPI {
     }
 
     /**
-     * Get system secrets status
-     */
-    async getSystemSecrets() {
-        return this.get('system/secrets');
-    }
-
-    /**
      * Get logs
      */
     async getLogs() {
@@ -615,20 +601,6 @@ class EnergyMeAPI {
      */
     async resetCustomMqttConfig() {
         return this.post('custom-mqtt/config/reset');
-    }
-
-    /**
-     * Get MQTT cloud services status
-     */
-    async getMqttCloudServices() {
-        return this.get('mqtt/cloud-services');
-    }
-
-    /**
-     * Set MQTT cloud services status
-     */
-    async setMqttCloudServices(enabled) {
-        return this.put('mqtt/cloud-services', { enabled });
     }
 
     /**

@@ -133,11 +133,10 @@
     <div class="step-label" id="stepLabel"></div>
 
 
-    <!-- Step 1: cloud -->
+    <!-- Step 1: welcome -->
     <div class="section-box setup-box step" data-step="1">
-        <h2>Cloud</h2>
-        <div class="choice" data-cloud="1"><span class="dot"></span><div><b>Cloud on</b><span class="chip">Recommended</span><div class="muted">Updates, remote access, portal</div></div></div>
-        <div class="choice" data-cloud="0"><span class="dot"></span><div><b>Local only</b><div class="muted">No remote updates or support</div></div></div>
+        <h2>Local only</h2>
+        <p class="muted">This community build runs entirely on your local network: no cloud, no internet access and no online updates are used. Firmware is updated by uploading a file on the Update page.</p>
         <button class="skip-link" id="skipSetup">Skip setup</button>
     </div>
 
@@ -211,7 +210,7 @@
             </div></span>`;
         let CHANNELS = 16; // read from the meter at boot (17 on some boards)
 
-        const S = { pick: {}, checking: {}, step: 1, cloud: true, vp: 1, supply: 'single', circuits: [], open: null, channels: [], poll: null };
+        const S = { pick: {}, checking: {}, step: 1, vp: 1, supply: 'single', circuits: [], open: null, channels: [], poll: null };
         const $ = id => document.getElementById(id);
         const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -409,7 +408,6 @@
             document.querySelectorAll('.step').forEach(el => el.classList.toggle('hidden', +el.dataset.step !== S.step));
             [...$('progress').children].forEach((el, i) => { el.classList.toggle('on', i < S.step); el.style.display = i < lastStep() ? '' : 'none'; });
             $('stepLabel').textContent = `Step ${S.step} of ${lastStep()}`;
-            document.querySelectorAll('[data-cloud]').forEach(el => el.classList.toggle('on', (el.dataset.cloud === '1') === S.cloud));
             document.querySelectorAll('[data-supply]').forEach(el => el.classList.toggle('on', el.dataset.supply === S.supply));
             $('vpBox').classList.toggle('hidden', S.supply !== 'three');
             document.querySelectorAll('#vpSeg button').forEach(el => el.classList.toggle('on', +el.dataset.vp === S.vp));
@@ -420,7 +418,6 @@
         }
 
         // ---- events -------------------------------------------------------------
-        document.querySelectorAll('[data-cloud]').forEach(el => el.onclick = () => { S.cloud = el.dataset.cloud === '1'; render(); });
         document.querySelectorAll('[data-supply]').forEach(el => el.onclick = () => { S.supply = el.dataset.supply; fitSupply(); render(); });
         document.querySelectorAll('#vpSeg button').forEach(el => el.onclick = () => { S.vp = +el.dataset.vp; render(); });
         $('addCircuit').onclick = () => {
@@ -505,7 +502,7 @@
         }
 
         async function saveStep(step) {
-            // Step 1 saves nothing: the cloud choice goes with setup/complete, so a cloud update cannot restart the meter mid-setup.
+            // Step 1 is informational and saves nothing.
             if (step === 2) await api.put('ade7953/voltage-phase', { voltagePhase: S.vp });
             if (step === 3) {
                 // A group the page creates (a line or a new circuit) must not be shared with any other circuit
@@ -530,7 +527,7 @@
                         if (msg && !confirm(`${msg} The check stops when you finish. Finish anyway?`)) return;
                     }
                     await saveStep(S.step);
-                    await api.post('setup/complete', { cloudServices: S.cloud });
+                    await api.post('setup/complete', {});
                     window.location.href = '/';
                     return;
                 }
@@ -544,7 +541,7 @@
             } finally { btn.disabled = false; }
         };
         $('skipSetup').onclick = async () => {
-            try { await api.post('setup/complete', { cloudServices: S.cloud }); window.location.href = '/'; }
+            try { await api.post('setup/complete', {}); window.location.href = '/'; }
             catch (err) { toastError('Could not save. Try again.'); }
         };
         function startPolling() { clearInterval(S.poll); pollLines(); S.poll = setInterval(pollLines, 3000); }
@@ -557,10 +554,9 @@
         // ---- boot ---------------------------------------------------------------
         (async () => {
             try {
-                const [cloud, vp, chans, status] = await Promise.all([
-                    api.get('mqtt/cloud-services'), api.get('ade7953/voltage-phase'), api.get('ade7953/channel'), api.get('setup/status'),
+                const [vp, chans, status] = await Promise.all([
+                    api.get('ade7953/voltage-phase'), api.get('ade7953/channel'), api.get('setup/status'),
                 ]);
-                S.cloud = !!cloud.enabled;
                 S.vp = vp.voltagePhase || 1;
                 S.channels = chans;
                 CHANNELS = chans.length || CHANNELS;

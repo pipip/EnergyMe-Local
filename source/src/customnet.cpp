@@ -5,21 +5,13 @@
 
 namespace CustomNet
 {
-    bool isFullyConnected(bool requireInternet)
+    bool isFullyConnected()
     {
-        bool ethUp = CustomEth::isServiceable();
-        bool wifiUp = CustomWifi::isFullyConnected(false);
-        if (!ethUp && !wifiUp) return false;
-        if (!requireInternet) return true;
-        // WiFi-only: keep the richer WiFi probe (gateway/DNS diagnostics) exactly
-        // as before this change. With Ethernet up that probe fails early on
-        // WiFi-specific pre-checks that are legitimately absent, so probe the
-        // default route directly instead.
-        return ethUp ? probeInternet() : CustomWifi::testConnectivity();
+        return CustomEth::isServiceable() || CustomWifi::isFullyConnected();
     }
 
     bool isNetworkServiceable()
     {
-        return isFullyConnected(false) || CustomWifi::isApServing();
+        return isFullyConnected() || CustomWifi::isApServing();
     }
 }

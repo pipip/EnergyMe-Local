@@ -18,7 +18,9 @@
 #include "ade7953registers.h"
 #include "multiplexer.h"
 #include "customtime.h"
-#include "mqtt.h"
+#include "customwifi.h"
+#include "customnet.h"
+#include "offlineenergy.h"
 #include "binaries.h"
 #include "constants.h"
 #include "factory_keys.h"
@@ -52,11 +54,6 @@
 #define ADE7953_HISTORY_CLEAR_TASK_PRIORITY 1
 #define CLEAR_ALL_CHANNELS_SENTINEL 0xFE
 
-#define ADE7953_GRID_SAMPLER_TASK_NAME "grid_sampler"
-#define ADE7953_GRID_SAMPLER_TASK_STACK_SIZE (6 * 1024) // Was 3 KB; too small caused a stack overflow that corrupted adjacent heap, surfacing as an unrelated heap-poisoning panic elsewhere
-#define ADE7953_GRID_SAMPLER_TASK_PRIORITY 2
-#define GRID_SAMPLE_INTERVAL_MS 500 // Samples aligned to absolute .000/.500 wall-clock boundaries
-#define GRID_SAMPLE_MIN_DELAY_MS 20 // Skip to the next boundary when too close
 
 // ENERGY_SAVING
 #define SAVE_ENERGY_INTERVAL (15 * 60 * 1000) // Time between each energy save to preferences. Do not increase the frequency to avoid wearing the flash memory. In any case, this is part of the requirement. The other part is ENERGY_SAVE_THRESHOLD 
@@ -705,7 +702,6 @@ namespace Ade7953
     TaskInfo getMeterReadingTaskInfo();
     TaskInfo getEnergySaveTaskInfo();
     TaskInfo getHourlyCsvTaskInfo();
-    TaskInfo getGridSamplerTaskInfo();
 
     // Waveform capture API
     bool startWaveformCapture(uint8_t channelIndex);

@@ -7,7 +7,6 @@
 #include "taskprofiler.h"
 #include "duration_format.h"
 #include "grid_frequency.h"
-#include "mqtt.h"
 #include "shadow_logic.h"
 
 namespace Ade7953
@@ -15,7 +14,6 @@ namespace Ade7953
     static TaskHeartbeat _meterReadingHeartbeat;
     static TaskHeartbeat _energySaveHeartbeat;
     static TaskHeartbeat _hourlyCsvHeartbeat;
-    static TaskHeartbeat _gridSamplerHeartbeat;
 
     // Static variables
     // =========================================================
@@ -114,9 +112,6 @@ namespace Ade7953
     static TaskHandle_t _hourlyCsvSaveTaskHandle = NULL;
     static bool _hourlyCsvSaveTaskShouldRun = false;
 
-    static TaskHandle_t _gridSamplerTaskHandle = NULL;
-    static bool _gridSamplerTaskShouldRun = false;
-
     static SemaphoreHandle_t _historyClearMutex = NULL;
 
     // Waveform capture state and buffers
@@ -186,9 +181,6 @@ namespace Ade7953
     static void _stopHourlyCsvSaveTask();
     static void _hourlyCsvSaveTask(void* parameter);
 
-    static void _startGridSamplerTask();
-    static void _stopGridSamplerTask();
-    static void _gridSamplerTask(void* parameter);
 
     static void _historyClearTask(void* parameter);
     static void _spawnHistoryClearTask(uint8_t channelIndex);
@@ -220,7 +212,6 @@ namespace Ade7953
     // Meter reading and processing
     static bool _readMeterValues(uint8_t channelIndex, uint64_t linecycUnixTime);
     static bool _processChannelReading(uint8_t channelIndex, uint64_t linecycUnix);
-    static void _addMeterDataToPayload(uint8_t channelIndex);
 
     // ADE7953 register writing functions
     static void _setLinecyc(uint32_t linecyc);
@@ -411,9 +402,6 @@ namespace Ade7953
 
         _startHourlyCsvSaveTask();
         LOG_DEBUG("Hourly CSV save task started");
-
-        _startGridSamplerTask();
-        LOG_DEBUG("Grid sampler task started");
 
         return true;
     }
@@ -947,7 +935,6 @@ namespace Ade7953
 
         _updateChannelData(channelIndex);
         _saveChannelDataToPreferences(channelIndex);
-        if (!globalCommunityMode) Mqtt::requestChannelPublish();
         SetupCheck::onConfigWrite(channelIndex);
 
         // Detect role change
@@ -1021,7 +1008,6 @@ namespace Ade7953
             }
         }
         releaseMutex(&_configMutex);
-        if (!globalCommunityMode) Mqtt::requestChannelPublish();
         for (int i = 0; i < 3; i++) SetupCheck::onConfigWrite(channelIndices[i]);
         if (saved) {
             LOG_INFO("Phase check applied to channels %u, %u, %u: phases %u %u %u, reverse %d %d %d",
@@ -1979,7 +1965,6 @@ namespace Ade7953
         _stopMeterReadingTask();
         _stopEnergySaveTask();
         _stopHourlyCsvSaveTask();
-        _stopGridSamplerTask();
 
         // Reset failure counters during cleanup
         _failureCount = 0;
@@ -2340,14 +2325,6 @@ namespace Ade7953
 
         _zxtoLastTriggerMs = nowMs;
 
-        if (!globalCommunityMode) {
-            AlarmEntry alarm;
-            generateHexToken(alarm.eventId, sizeof(alarm.eventId));
-            snprintf(alarm.type, sizeof(alarm.type), "zero_crossing_timeout");
-            alarm.unixTimeMs = CustomTime::getUnixTimeMilliseconds();
-            Mqtt::pushAlarm(alarm);
-        }
-
         LOG_ERROR("Blackout detected: grid power lost (count=%llu, last known voltage=%.1fV)",
                   statistics.ade7953ZxtoInterrupts, _v1Voltage);
     }
@@ -2536,77 +2513,6 @@ namespace Ade7953
 
         LOG_DEBUG("ADE7953 energy save task stopping");
         _energySaveTaskHandle = NULL;
-        vTaskDelete(NULL);
-    }
-
-    void _startGridSamplerTask() {
-        if (_gridSamplerTaskHandle != NULL) {
-            LOG_DEBUG("ADE7953 grid sampler task is already running");
-            return;
-        }
-
-        LOG_DEBUG("Starting ADE7953 grid sampler task with %d bytes stack", ADE7953_GRID_SAMPLER_TASK_STACK_SIZE);
-
-        BaseType_t result = xTaskCreate(
-            _gridSamplerTask,
-            ADE7953_GRID_SAMPLER_TASK_NAME,
-            ADE7953_GRID_SAMPLER_TASK_STACK_SIZE,
-            nullptr,
-            ADE7953_GRID_SAMPLER_TASK_PRIORITY,
-            &_gridSamplerTaskHandle);
-
-        if (result != pdPASS) {
-            LOG_ERROR("Failed to create ADE7953 grid sampler task");
-            _gridSamplerTaskHandle = NULL;
-        }
-    }
-
-    void _stopGridSamplerTask() {
-        stopTaskGracefully(&_gridSamplerTaskHandle, "ADE7953 grid sampler task");
-    }
-
-    void _gridSamplerTask(void* parameter) {
-        LOG_DEBUG("ADE7953 grid sampler task started");
-
-        // Freshness gate: only emit if the EMA advanced since the last point
-        uint32_t lastSeenUpdateCount = 0;
-
-        _gridSamplerTaskShouldRun = true;
-        while (_gridSamplerTaskShouldRun) {
-            TASK_HEARTBEAT(_gridSamplerHeartbeat);
-
-            // Sleep to the next absolute .000/.500 wall-clock boundary, re-derived
-            // from the clock each iteration so drift never accumulates and NTP
-            // steps self-heal. Points always carry the true read time.
-            uint64_t now = CustomTime::getUnixTimeMilliseconds();
-            uint32_t delayMs = GRID_SAMPLE_INTERVAL_MS - (uint32_t)(now % GRID_SAMPLE_INTERVAL_MS);
-            if (delayMs < GRID_SAMPLE_MIN_DELAY_MS) delayMs += GRID_SAMPLE_INTERVAL_MS;
-
-            // The aligned sleep doubles as the stop-notification wait
-            if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(delayMs)) > 0) {
-                _gridSamplerTaskShouldRun = false;
-                break;
-            }
-
-            // Gates: a failed gate skips the tick, leaving a real timestamp gap
-            if (!Mqtt::getSendGridData()) continue;
-            if (!CustomTime::isTimeSynched()) continue;
-            uint32_t updateCount = _gridFreqEma.updateCount;
-            if (updateCount == lastSeenUpdateCount) continue; // EMA frozen (no ZXV since last emit)
-            lastSeenUpdateCount = updateCount;
-
-            // Cached V1 RMS voltage (at most ~_sampleTime old); aligned float
-            // read is atomic, keeping the sampler off the SPI bus
-            PayloadGridPoint point(
-                CustomTime::getUnixTimeMilliseconds(),
-                getGridFrequency(),
-                _v1Voltage
-            );
-            Mqtt::pushGrid(point);
-        }
-
-        LOG_DEBUG("ADE7953 grid sampler task stopping");
-        _gridSamplerTaskHandle = NULL;
         vTaskDelete(NULL);
     }
 
@@ -4526,36 +4432,9 @@ namespace Ade7953
 
     bool _processChannelReading(uint8_t channelIndex, uint64_t linecycUnix) {
         if (!_readMeterValues(channelIndex, linecycUnix)) return false;
-        _addMeterDataToPayload(channelIndex);
         _printMeterValues(channelIndex);
 
         return true;
-    }
-
-    void _addMeterDataToPayload(uint8_t channelIndex) {
-        if (globalCommunityMode) return;
-
-        LOG_VERBOSE("Adding meter data to payload for channel %u", channelIndex);
-
-        MeterValues meterValues;
-        if (!getMeterValues(meterValues, channelIndex)) {
-            LOG_WARNING("Failed to get meter values for channel %d. Skipping payload addition", channelIndex);
-            return;
-        }
-
-        if (!CustomTime::isUnixTimeValid(meterValues.lastUnixTimeMilliseconds)) {
-            LOG_VERBOSE("Channel %d has invalid Unix time. Skipping payload addition", channelIndex);
-            return;
-        }
-
-        Mqtt::pushMeter(
-            PayloadMeter(
-                channelIndex,
-                meterValues.lastUnixTimeMilliseconds,
-                meterValues.activePower,
-                meterValues.powerFactor
-            )
-        );
     }
 
     // ADE7953 register writing functions
@@ -5282,11 +5161,6 @@ namespace Ade7953
     TaskInfo getHourlyCsvTaskInfo()
     {
         return getTaskInfoSafely(_hourlyCsvSaveTaskHandle, ADE7953_HOURLY_CSV_SAVE_TASK_STACK_SIZE, &_hourlyCsvHeartbeat);
-    }
-
-    TaskInfo getGridSamplerTaskInfo()
-    {
-        return getTaskInfoSafely(_gridSamplerTaskHandle, ADE7953_GRID_SAMPLER_TASK_STACK_SIZE, &_gridSamplerHeartbeat);
     }
 
     // Waveform capture API

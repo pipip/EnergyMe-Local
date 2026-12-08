@@ -13,7 +13,6 @@
 #include "customwifi.h"
 #include "globals.h"
 #include "influxdbclient.h"
-#include "mqtt.h"
 #include "utils.h"
 
 namespace IssueRegistry
@@ -52,7 +51,6 @@ namespace IssueRegistry
     static uint16_t _mismatchStreak[MAX_CHANNEL_COUNT] = {};
 
     static uint16_t _customMqttStreak = 0;
-    static uint16_t _cloudMqttStreak = 0;
     static uint16_t _influxStreak = 0;
     static uint64_t _prevInfluxOk = 0;
     static uint64_t _prevInfluxError = 0;
@@ -353,20 +351,6 @@ namespace IssueRegistry
                      (unsigned)(ISSUE_CONNECTIVITY_STREAK_TO_RAISE * ISSUE_REGISTRY_TICK_INTERVAL / 1000));
         }
         _updateInstance(IssueLogic::Code::CustomMqttConnectFailed, ISSUE_GLOBAL_SCOPE, customMqttDown, message);
-
-        // --- cloud_mqtt_disconnected
-        bool cloudEnabled = Mqtt::isCloudServicesEnabled();
-        IssueLogic::Evidence cloudEvidence = (!cloudEnabled || Mqtt::isConnected())
-                                                 ? IssueLogic::Evidence::Good
-                                                 : IssueLogic::Evidence::Bad;
-        _cloudMqttStreak = IssueLogic::updateStreak(_cloudMqttStreak, cloudEvidence);
-        bool cloudDown = (_cloudMqttStreak >= ISSUE_CONNECTIVITY_STREAK_TO_RAISE);
-        message[0] = '\0';
-        if (cloudDown) {
-            snprintf(message, sizeof(message), "Cloud services enabled but AWS MQTT has been disconnected for over %u s",
-                     (unsigned)(ISSUE_CONNECTIVITY_STREAK_TO_RAISE * ISSUE_REGISTRY_TICK_INTERVAL / 1000));
-        }
-        _updateInstance(IssueLogic::Code::CloudMqttDisconnected, ISSUE_GLOBAL_SCOPE, cloudDown, message);
 
         // --- influxdb_upload_failing: windowed deltas of the global statistics counters
         bool influxEnabled = InfluxDbClient::isEnabled();

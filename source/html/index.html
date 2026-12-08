@@ -691,17 +691,6 @@
     // ============================================================================
     // STARTUP CHECKS
     // ============================================================================
-    async function fetchFirmwareUpdateInfo() {
-        try {
-            const data = await energyApi.getFirmwareUpdateInfo();
-            if (data.isLatest === false) {
-                document.querySelector('.buttonNavigation[href="/update"]').innerHTML += ' &#x1F514';
-            }
-        } catch (error) {
-            console.error('Error fetching firmware update info:', error);
-        }
-    }
-
     // checkDefaultPassword() lived here and raised a dismissible alert(). It is gone because
     // the dashboard is no longer served in the state it warned about: "/" serves the password
     // gate while the default password is active, and the API refuses everything but the way
@@ -720,7 +709,6 @@
         }).catch(() => {});
 
         await initializePage();
-        await fetchFirmwareUpdateInfo();
 
         PowerFlowHelpers.setupSparklineHovers(PowerFlowState.flowHistory, PowerFlowState.loadHistory, PowerFlowConfig.NODE_COLORS);
         

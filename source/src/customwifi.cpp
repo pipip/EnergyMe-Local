@@ -168,7 +168,6 @@ namespace CustomWifi
   static void _cleanup();
   static void _startWifiTask();
   static void _stopWifiTask();
-  static bool _testConnectivity();
   static void _forceReconnectInternal();
   static void _serviceDisconnectDeadline();
   static void _countFailedAttempt(const char *what);
@@ -186,15 +185,6 @@ namespace CustomWifi
   static void _resolveApPassword(char* out, size_t outSize);
   static uint32_t _toHostOrder(const IPAddress &address);
   static IPAddress _fromHostOrder(uint32_t value);
-  // Telemetry state, shared by the WiFi and eth tasks (both request it) and the one-shot
-  // telemetry task, guarded by _telemetryMux
-  static portMUX_TYPE _telemetryMux = portMUX_INITIALIZER_UNLOCKED;
-  static bool _telemetrySent = false; // Ensures telemetry is sent only once per boot
-  static bool _telemetryTaskRunning = false;
-  static uint8_t _telemetryAttempts = 0;
-  static uint64_t _telemetryLastAttemptMs = 0;
-  static void _telemetryTask(void* parameter);
-  static bool _sendOpenSourceTelemetryBlocking();
   static bool _powerResetGraceUsed = false; // The extended post-power-cut timeout is for the first attempt only
 
   // Network configuration helpers
@@ -305,7 +295,7 @@ namespace CustomWifi
     }
   }
 
-  bool isFullyConnected(bool requireInternet) // NOTE: as this can be quite "heavy", use it only where actually needed 
+  bool isFullyConnected()
   {
     // Check if WiFi is connected and has an IP address (it can happen that WiFi is connected but no IP assigned)
     if (!WiFi.isConnected() || WiFi.localIP() == IPAddress(0, 0, 0, 0)) return false;
@@ -314,7 +304,6 @@ namespace CustomWifi
     // This prevents DNS/UDP crashes when services try to connect too quickly
     if (_lastWifiConnectedMillis > 0 && (millis64() - _lastWifiConnectedMillis) < WIFI_LWIP_STABILIZATION_DELAY) return false;
 
-    if (requireInternet) return _testConnectivity();
     return true;
   }
 
@@ -564,11 +553,6 @@ namespace CustomWifi
     jsonDocument["disconnectBssid"] = disconnectBssid;
     jsonDocument["disconnectRssi"] = rssi;
     jsonDocument["retryAttempts"] = _reconnectAttempts;
-  }
-
-  bool testConnectivity()
-  {
-    return _testConnectivity();
   }
 
   void getStaDnsServers(IPAddress &dns1, IPAddress &dns2)
@@ -1352,54 +1336,6 @@ namespace CustomWifi
     LOG_DEBUG("WiFi cleanup completed");
   }
 
-  static bool _testConnectivity()
-  {
-    // Check basic WiFi connectivity (without internet test to avoid recursion)
-    if (!WiFi.isConnected() || WiFi.localIP() == IPAddress(0, 0, 0, 0)) {
-      LOG_WARNING("Connectivity test failed early: WiFi not connected");
-      return false;
-    }
-
-    // Check if we have a valid gateway IP
-    IPAddress gateway = WiFi.gatewayIP();
-    if (gateway == IPAddress(0, 0, 0, 0)) {
-      LOG_WARNING("Connectivity test failed: no gateway IP available");
-      statistics.wifiConnectionError++;
-      return false;
-    }
-
-    // Check if we have valid DNS servers
-    // This should be true even before DNS resolution
-    IPAddress dns1 = WiFi.dnsIP(0);
-    IPAddress dns2 = WiFi.dnsIP(1);
-    if (dns1 == IPAddress(0, 0, 0, 0) && dns2 == IPAddress(0, 0, 0, 0)) {
-      LOG_WARNING("Connectivity test failed: no DNS servers available");
-      statistics.wifiConnectionError++;
-      return false;
-    }
-
-    const char *reachedHost = nullptr;
-    uint16_t reachedPort = 0;
-    if (!probeInternet(&reachedHost, &reachedPort)) {
-      // Here we only log a debug since the internet connectivity is not a must-have
-      // While before we used LOG_WARNING since the issue is WiFi related (critical)
-      LOG_DEBUG("Connectivity test failed: no probe target reachable (no internet)");
-      return false;
-    }
-
-    // Use char buffers to avoid dynamic string allocation in logs and potential crashes
-    char gatewayStr[IP_ADDRESS_BUFFER_SIZE];
-    snprintf(gatewayStr, sizeof(gatewayStr), "%d.%d.%d.%d", gateway[0], gateway[1], gateway[2], gateway[3]);
-    char dns1Str[IP_ADDRESS_BUFFER_SIZE];
-    snprintf(dns1Str, sizeof(dns1Str), "%d.%d.%d.%d", dns1[0], dns1[1], dns1[2], dns1[3]);
-    LOG_DEBUG("Connectivity test passed - Gateway: %s, DNS: %s, Internet: %s:%d reachable", 
-              gatewayStr,
-              dns1Str,
-              reachedHost,
-              reachedPort);
-    return true;
-  }
-
   static void _forceReconnectInternal()
   {
     LOG_WARNING("Performing forced WiFi reconnection...");
@@ -1988,131 +1924,6 @@ namespace CustomWifi
     if (strlen(out) < 8) {
       snprintf(out, outSize, "%s", DEVICE_ID);
     }
-  }
-
-  // Non-blocking: the TLS POST runs in a one-shot task, so neither caller (the WiFi task's
-  // periodic check, the eth task's tick) is stalled by a slow or firewalled endpoint. A
-  // LAN-only install gives up after TELEMETRY_MAX_ATTEMPTS instead of probing forever.
-  void sendOpenSourceTelemetry()
-  {
-#ifdef ENABLE_OPEN_SOURCE_TELEMETRY
-    uint64_t now = millis64();
-    bool start = false;
-    portENTER_CRITICAL(&_telemetryMux);
-    if (!_telemetrySent && !_telemetryTaskRunning && _telemetryAttempts < TELEMETRY_MAX_ATTEMPTS &&
-        (_telemetryAttempts == 0 || now - _telemetryLastAttemptMs >= TELEMETRY_RETRY_INTERVAL_MS)) {
-      _telemetryTaskRunning = true;
-      _telemetryAttempts++;
-      _telemetryLastAttemptMs = now;
-      start = true;
-    }
-    portEXIT_CRITICAL(&_telemetryMux);
-    if (!start) return;
-
-    if (xTaskCreate(_telemetryTask, TELEMETRY_TASK_NAME, TELEMETRY_TASK_STACK_SIZE, nullptr, TELEMETRY_TASK_PRIORITY, nullptr) != pdPASS) {
-      LOG_WARNING("Failed to create telemetry task");
-      portENTER_CRITICAL(&_telemetryMux);
-      _telemetryTaskRunning = false;
-      portEXIT_CRITICAL(&_telemetryMux);
-    }
-#else
-    LOG_DEBUG("Open source telemetry disabled (compile-time)");
-#endif
-  }
-
-  static void _telemetryTask(void* parameter)
-  {
-    bool sent = _sendOpenSourceTelemetryBlocking();
-    portENTER_CRITICAL(&_telemetryMux);
-    if (sent) _telemetrySent = true;
-    _telemetryTaskRunning = false;
-    portEXIT_CRITICAL(&_telemetryMux);
-    vTaskDelete(NULL);
-  }
-
-  static bool _sendOpenSourceTelemetryBlocking()
-  {
-#ifdef ENABLE_OPEN_SOURCE_TELEMETRY
-    // Interface-agnostic: requested from both the WiFi connect path and (for an
-    // Ethernet-only Home Pro) custometh's serviceable tick, same as
-    // ensureMdnsStarted() above - CustomNet counts Ethernet the moment it
-    // exists, where CustomWifi::isFullyConnected() never would.
-    if (!CustomNet::isFullyConnected(true)) {
-      LOG_DEBUG("Skipping telemetry - network not fully connected");
-      return false;
-    }
-
-    // Prepare JSON payload using PSRAM allocator
-    SpiRamAllocator allocator;
-    JsonDocument doc(&allocator);
-
-    // Hash the device identifier (privacy: avoid sending raw ID)
-    unsigned char hash[32];
-    mbedtls_sha256_context sha;
-    mbedtls_sha256_init(&sha);
-    mbedtls_sha256_starts(&sha, 0);
-    mbedtls_sha256_update(&sha, reinterpret_cast<const unsigned char*>(DEVICE_ID), strlen((const char*)DEVICE_ID));
-    mbedtls_sha256_finish(&sha, hash);
-    mbedtls_sha256_free(&sha);
-    
-    char hashedDeviceId[65]; // 64 hex chars + null
-    for (int i = 0; i < 32; i++) snprintf(&hashedDeviceId[i * 2], 3, "%02x", hash[i]);
-    
-    doc["hashed_device_id"] = hashedDeviceId; // Replace plain ID with hashed value
-    doc["firmware_version"] = FIRMWARE_BUILD_VERSION;
-    doc["sketch_md5"] = ESP.getSketchMD5();
-
-    char jsonBuffer[TELEMETRY_JSON_BUFFER_SIZE];
-    size_t jsonSize = serializeJson(doc, jsonBuffer, sizeof(jsonBuffer));
-    if (jsonSize == 0 || jsonSize >= sizeof(jsonBuffer)) {
-      LOG_WARNING("Telemetry JSON invalid or too large"); 
-      return true; // Not retryable
-    }
-
-    const char* telemetryUrl = (globalHwProfile->product == ProductLine::HOMEPRO) ? TELEMETRY_URL_HOMEPRO : TELEMETRY_URL_HOME;
-
-    WiFiClientSecure client;
-    client.setTimeout(TELEMETRY_TIMEOUT_MS);
-    client.setCACert(AWS_IOT_CORE_CA_CERT); // Use Amazon Root CA 1 for secure connection
-    // The core defaults are 30 s TCP and 120 s handshake; setTimeout() alone does not reach them
-    client.setHandshakeTimeout(TELEMETRY_CONNECT_TIMEOUT_MS / 1000);
-
-    if (!client.connect(telemetryUrl, TELEMETRY_PORT, TELEMETRY_CONNECT_TIMEOUT_MS)) {
-      LOG_WARNING("Telemetry connection failed");
-      return false;
-    }
-
-    // Build HTTP request headers
-    char header[TELEMETRY_JSON_BUFFER_SIZE];
-    int headerLen = snprintf(header, sizeof(header),
-                             "POST %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: EnergyMe-Home/%s\r\nContent-Type: application/json\r\nContent-Length: %u\r\nConnection: close\r\n\r\n",
-                             TELEMETRY_PATH,
-                             telemetryUrl,
-                             FIRMWARE_BUILD_VERSION,
-                             (unsigned)jsonSize);
-    if (headerLen <= 0 || headerLen >= (int)sizeof(header)) {
-      client.stop(); 
-      LOG_WARNING("Telemetry header build failed"); 
-      return true; // Not retryable
-    }
-
-    // Send request
-    client.write(reinterpret_cast<const uint8_t*>(header), headerLen);
-    client.write(reinterpret_cast<const uint8_t*>(jsonBuffer), jsonSize);
-
-    // Lightweight response handling (discard data, avoid dynamic allocations)
-    // While we could avoid this, it is safer to ensure the server closes the connection properly
-    uint64_t start = millis64();
-    while (client.connected() && (millis64() - start) < TELEMETRY_TIMEOUT_MS)
-    {
-      while (client.available()) client.read();
-      delay(10);
-    }
-    client.stop();
-
-    LOG_INFO("Open source telemetry sent");
-#endif
-    return true;
   }
 
   static void _startWifiTask()

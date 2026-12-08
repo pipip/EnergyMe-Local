@@ -290,7 +290,6 @@ namespace CrashMonitor
             _archiveAttemptCount = 0;
         }
 
-        if (!globalCommunityMode && hasArchivedCrash()) Mqtt::requestCrashPublish();
 
         // Create task to handle the crash reset
         LOG_DEBUG("Starting crash reset task with %d bytes stack", CRASH_RESET_TASK_STACK_SIZE);

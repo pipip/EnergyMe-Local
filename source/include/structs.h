@@ -266,8 +266,6 @@ struct SystemDynamicInfo {
     bool ethFullDuplex;
     
     // Tasks
-    TaskInfo mqttTaskInfo;
-    TaskInfo mqttOtaTaskInfo;
     TaskInfo customMqttTaskInfo;
     TaskInfo customServerHealthCheckTaskInfo;
     TaskInfo customServerOtaTimeoutTaskInfo;
@@ -281,10 +279,8 @@ struct SystemDynamicInfo {
     TaskInfo ade7953MeterReadingTaskInfo;
     TaskInfo ade7953EnergySaveTaskInfo;
     TaskInfo ade7953HourlyCsvTaskInfo;
-    TaskInfo ade7953GridSamplerTaskInfo;
     TaskInfo maintenanceTaskInfo;
     TaskInfo issueRegistryTaskInfo;
-    TaskInfo tunnelTaskInfo;
 
     SystemDynamicInfo() {
         memset(this, 0, sizeof(*this));

@@ -12,7 +12,6 @@
 #include <lwip/tcpip.h>
 
 #include "customwifi.h"
-#include "shadow.h"
 #include "wifi_provisioning.h"
 
 namespace CustomEth
@@ -304,9 +303,6 @@ namespace CustomEth
             default:
                 return;
         }
-        // The cloud copy of the Ethernet state lives in the wifi shadow. A standby link
-        // changing state forces no MQTT reconnect, so flag it here (flag only, any task).
-        Shadow::requestReport("wifi");
     }
 
     static void _updateEthState(bool linkUp, bool hasAddress)
@@ -392,12 +388,6 @@ namespace CustomEth
                 if (!mdnsEnsured) {
                     mdnsEnsured = CustomWifi::ensureMdnsStarted();
                 }
-
-                // Same story as mDNS above: the WiFi connect path requests the one-shot
-                // telemetry ping itself, which an Ethernet-only device never runs.
-                // Cheap to call every tick: it only spawns the telemetry task, rate-
-                // limited and capped per boot inside CustomWifi.
-                CustomWifi::sendOpenSourceTelemetry();
 
                 // Backstop clear: the static config has held the interface serviceable
                 // past the crash window, so it is not a boot-loop offender. That is all it
