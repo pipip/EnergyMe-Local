@@ -21,16 +21,29 @@ class EnergyMeAPI {
      * Internal fetch with timeout
      */
     async _fetchWithTimeout(url, config, timeoutMs) {
+        // A request that sits on the browser's login popup looks exactly like a hung request.
+        // Aborting it on timeout closes the popup, and the next poll opens a new one, so the
+        // user never gets time to type. While a retry without timeout is outstanding, every
+        // other call waits for it instead of firing another request.
+        if (this._authGate) {
+            try { await this._authGate; } catch (e) { /* surfaced to the call that owns the gate */ }
+        }
+
         const controller = new AbortController();
         const id = setTimeout(() => controller.abort(), timeoutMs);
-        config.signal = controller.signal;
         try {
-            const response = await fetch(url, config);
-            clearTimeout(id);
-            return response;
+            return await fetch(url, { ...config, signal: controller.signal });
         } catch (error) {
+            const isGet = !config.method || config.method.toUpperCase() === 'GET';
+            if (error.name !== 'AbortError' || !isGet || this._authGate) throw error;
+
+            // Retry once with no timeout so a pending credentials popup stays open until
+            // answered. A truly dead device still ends in a network error from the browser.
+            const retry = fetch(url, { ...config, signal: undefined });
+            this._authGate = retry.catch(() => {}).finally(() => { this._authGate = null; });
+            return await retry;
+        } finally {
             clearTimeout(id);
-            throw error;
         }
     }
 

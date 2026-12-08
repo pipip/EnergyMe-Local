@@ -10,6 +10,7 @@
   - Remove Gateway/tunnel/collector cloud dependencies
   - Remove Internet-update UI/code paths
 - **WiFi**: Improve Wifi connector by selecting the AP with highest signal
+- **Login**: Fix Login Popup Refresh every 5s
 
 ## License
 
