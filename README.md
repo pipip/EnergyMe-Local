@@ -2,6 +2,7 @@
 
 ## Changes to upstream
 - **Local**: Make it run completely without internet
+  - Fix watchdog to run without internet
   - Remove AWS/MQTT cloud stack
   - Remove Cloud OTA and AWS IoT Jobs
   - Remove GitHub firmware update check
