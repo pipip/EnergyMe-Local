@@ -12,8 +12,8 @@ class EnergyMeAPI {
             'Content-Type': 'application/json',
             'Connection': 'close'  // Prevent keep-alive to reduce ESP32 load
         };
-        this.getTimeoutMs = 5000;
-        this.otherTimeoutMs = 10000;
+        this.getTimeoutMs = 30000; // long enough to type credentials into the browser login popup
+        this.otherTimeoutMs = 30000;
         this.longTimeoutMs = 30000; // For operations that may take longer (e.g. backups)
     }
 

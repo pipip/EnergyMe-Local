@@ -1132,7 +1132,7 @@
         // Initial load and periodic updates
         document.addEventListener('DOMContentLoaded', function() {
             fetchSystemInfo();
-            setInterval(fetchSystemInfo, 5000); // Update every 5 seconds
+            setInterval(fetchSystemInfo, 30000); // Update every 30 seconds (leaves time for the login popup)
         });
     </script>
     <script src="/js/tooltip.js"></script>
