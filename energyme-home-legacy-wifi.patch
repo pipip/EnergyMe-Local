@@ -1,0 +1,70 @@
+diff --git a/source/src/customwifi.cpp b/source/src/customwifi.cpp
+index 7b11e12..a170f61 100644
+--- a/source/src/customwifi.cpp
++++ b/source/src/customwifi.cpp
+@@ -56,6 +56,7 @@ namespace CustomWifi
+   static void _startWifiTask();
+   static void _stopWifiTask();
+   static void _forceReconnectInternal();
++  static void _ensureStrongestApScan();
+   static bool _isPowerReset();
+ 
+   // Network configuration helpers
+@@ -536,6 +537,9 @@ namespace CustomWifi
+     WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+     WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+ 
++    // Stored credentials (from older firmware or an earlier boot) keep their saved FAST scan
++    _ensureStrongestApScan();
++
+     // Register early event handler to capture disconnect reason during initial connection
+     // This must be BEFORE autoConnect so we can capture why connection fails
+     WiFi.onEvent(_onWiFiEventWithInfo);
+@@ -617,6 +621,8 @@ namespace CustomWifi
+             wifi_config_t wifi_config = {};
+             snprintf((char*)wifi_config.sta.ssid, sizeof(wifi_config.sta.ssid), "%s", _pendingSSID);
+             snprintf((char*)wifi_config.sta.password, sizeof(wifi_config.sta.password), "%s", _pendingPassword);
++            wifi_config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
++            wifi_config.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+             
+             esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
+             if (err != ESP_OK) {
+@@ -859,6 +865,30 @@ namespace CustomWifi
+     LOG_DEBUG("WiFi cleanup completed");
+   }
+ 
++  // Community build: pick the strongest access point for the stored SSID.
++  // ESP-IDF's default is a FAST scan, which stops at the first AP whose SSID matches - in a mesh
++  // or with several repeaters that is often the weakest one, and the sort method is then never
++  // consulted. WiFi.setScanMethod() only affects WiFi.begin(ssid, ...): the stored-credentials
++  // path (WiFi.begin() / WiFi.reconnect() / the driver's own auto-reconnect) uses the scan
++  // method saved inside the stored config, so that config is patched here. Must run with the STA
++  // idle (esp_wifi_set_config() is refused while it is connecting).
++  static void _ensureStrongestApScan()
++  {
++    wifi_config_t conf = {};
++    if (esp_wifi_get_config(WIFI_IF_STA, &conf) != ESP_OK) return;
++    if (conf.sta.ssid[0] == '\0') return; // Nothing stored yet
++    if (conf.sta.scan_method == WIFI_ALL_CHANNEL_SCAN && conf.sta.sort_method == WIFI_CONNECT_AP_BY_SIGNAL) return;
++
++    conf.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
++    conf.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
++    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &conf);
++    if (err != ESP_OK) {
++      LOG_DEBUG("Could not set all-channel scan on the stored credentials (%s)", esp_err_to_name(err));
++    } else {
++      LOG_DEBUG("WiFi scan set to all channels, strongest signal first");
++    }
++  }
++
+   static void _forceReconnectInternal()
+   {
+     LOG_WARNING("Performing forced WiFi reconnection...");
+@@ -866,6 +896,7 @@ namespace CustomWifi
+     // Disconnect and reconnect
+     WiFi.disconnect(false); // Don't erase credentials
+     delay(WIFI_FORCE_RECONNECT_DELAY);
++    _ensureStrongestApScan(); // STA is idle now
+     
+     // Trigger reconnection
+     WiFi.reconnect();
