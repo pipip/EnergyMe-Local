@@ -2010,6 +2010,17 @@ namespace CustomServer
     // === SYSTEM MANAGEMENT ENDPOINTS ===
     static void _serveSystemEndpoints()
     {
+        // Kept only for API compatibility (e.g. the Home Assistant integration polls it).
+        // The community build never checks for updates online: it always reports "up to date".
+        server.on("/api/v1/firmware/update-info", HTTP_GET, [](AsyncWebServerRequest *request)
+                  {
+            SpiRamAllocator allocator;
+            JsonDocument doc(&allocator);
+            doc["currentVersion"] = FIRMWARE_BUILD_VERSION;
+            doc["buildDate"] = FIRMWARE_BUILD_DATE;
+            doc["isLatest"] = true;
+            _sendJsonResponse(request, doc); });
+
         // System information
         server.on("/api/v1/system/info", HTTP_GET, [](AsyncWebServerRequest *request)
                   {
