@@ -20,7 +20,7 @@ jobs:
     - name: Set up Python
       uses: actions/setup-python@v6
       with:
-        python-version: '3.11.7'
+        python-version: '3.11'
 
     - name: Cache PlatformIO
       uses: actions/cache@v5
@@ -54,7 +54,7 @@ jobs:
       working-directory: source
       run: |
         mkdir -p artifacts
-        cp .pio/build/esp32s3-prod-nosecrets/firmware.bin artifacts/energyme_home_${{ steps.version.outputs.VERSION }}_nosecrets.bin
+        cp .pio/build/esp32s3-prod-nosecrets/firmware.bin artifacts/energyme_local_${{ steps.version.outputs.VERSION }}_nosecrets.bin
         cp .pio/build/esp32s3-prod-nosecrets/partitions.bin artifacts/partitions.bin
         cp .pio/build/esp32s3-prod-nosecrets/bootloader.bin artifacts/bootloader.bin
 
@@ -78,7 +78,7 @@ jobs:
     - name: Set up Python
       uses: actions/setup-python@v6
       with:
-        python-version: '3.11.7'
+        python-version: '3.11'
 
     - name: Cache PlatformIO
       uses: actions/cache@v5
@@ -138,8 +138,8 @@ jobs:
       working-directory: source
       run: |
         mkdir -p artifacts/private
-        cp .pio/build/esp32s3-prod/firmware.bin artifacts/private/energyme_home_${{ steps.version.outputs.VERSION }}.bin
-        cp .pio/build/esp32s3-prod/firmware.elf artifacts/private/energyme_home_${{ steps.version.outputs.VERSION }}.elf
+        cp .pio/build/esp32s3-prod/firmware.bin artifacts/private/energyme_local_${{ steps.version.outputs.VERSION }}.bin
+        cp .pio/build/esp32s3-prod/firmware.elf artifacts/private/energyme_local_${{ steps.version.outputs.VERSION }}.elf
         cp .pio/build/esp32s3-prod/partitions.bin artifacts/private/partitions.bin
         cp .pio/build/esp32s3-prod/bootloader.bin artifacts/private/bootloader.bin
 
@@ -147,8 +147,8 @@ jobs:
       working-directory: source
       run: |
         mkdir -p artifacts/public
-        cp .pio/build/esp32s3-prod-nosecrets/firmware.bin artifacts/public/energyme_home_${{ steps.version.outputs.VERSION }}_nosecrets.bin
-        cp .pio/build/esp32s3-prod-nosecrets/firmware.elf artifacts/public/energyme_home_${{ steps.version.outputs.VERSION }}_nosecrets.elf
+        cp .pio/build/esp32s3-prod-nosecrets/firmware.bin artifacts/public/energyme_local_${{ steps.version.outputs.VERSION }}_nosecrets.bin
+        cp .pio/build/esp32s3-prod-nosecrets/firmware.elf artifacts/public/energyme_local_${{ steps.version.outputs.VERSION }}_nosecrets.elf
         cp .pio/build/esp32s3-prod-nosecrets/partitions.bin artifacts/public/partitions.bin
         cp .pio/build/esp32s3-prod-nosecrets/bootloader.bin artifacts/public/bootloader.bin
 
