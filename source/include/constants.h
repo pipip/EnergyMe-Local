@@ -8,7 +8,7 @@
 // Firmware info
 #define FIRMWARE_BUILD_VERSION_MAJOR "1"
 #define FIRMWARE_BUILD_VERSION_MINOR "1"
-#define FIRMWARE_BUILD_VERSION_PATCH "7"
+#define FIRMWARE_BUILD_VERSION_PATCH "7-local"
 #define FIRMWARE_BUILD_VERSION FIRMWARE_BUILD_VERSION_MAJOR "." FIRMWARE_BUILD_VERSION_MINOR "." FIRMWARE_BUILD_VERSION_PATCH
 
 #define FIRMWARE_BUILD_DATE __DATE__
@@ -16,12 +16,12 @@
 
 // Product info
 #define COMPANY_NAME "EnergyMe"
-#define PRODUCT_NAME "Home"
-#define FULL_PRODUCT_NAME "EnergyMe - Home"
+#define PRODUCT_NAME "Local"
+#define FULL_PRODUCT_NAME "EnergyMe - Local"
 #define PRODUCT_DESCRIPTION "An open-source energy monitoring system for home use, capable of monitoring up to 17 circuits."
-#define GITHUB_URL "https://github.com/jibrilsharafi/EnergyMe-Home"
-#define GITHUB_API_RELEASES_URL "https://api.github.com/repos/jibrilsharafi/EnergyMe-Home/releases?per_page=100"
-#define GITHUB_API_TAGS_URL "https://api.github.com/repos/jibrilsharafi/EnergyMe-Home/tags?per_page=100"
+#define GITHUB_URL "https://github.com/pipip/EnergyMe-Local"
+#define GITHUB_API_RELEASES_URL "https://github.com/pipip/EnergyMe-Local/releases"
+#define GITHUB_API_TAGS_URL "https://github.com/pipip/EnergyMe-Local/tags"
 // Deterministic v1.x asset/changelog URL patterns (printf format: version "X.Y.Z")
 #define GITHUB_DOWNLOAD_URL_PATTERN "https://github.com/jibrilsharafi/EnergyMe-Home/releases/download/v%s/energyme_home_%s_nosecrets.bin"
 #define GITHUB_CHANGELOG_URL_PATTERN "https://github.com/jibrilsharafi/EnergyMe-Home/releases/tag/v%s"
@@ -49,7 +49,7 @@
 #define PREFERENCES_NAMESPACE_CRASHMONITOR "crashmonitor_ns"
 #define PREFERENCES_NAMESPACE_CERTIFICATES "certificates_ns"
 #define PREFERENCES_NAMESPACE_LED "led_ns"
-#define PREFERENCES_NAMESPACE_AUTH "auth_ns" 
+#define PREFERENCES_NAMESPACE_AUTH "auth_ns"
 #define PREFERENCES_NAMESPACE_UDP_LOG "udp_log_ns"
 
 // Logger

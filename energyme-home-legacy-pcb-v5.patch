@@ -1,0 +1,4211 @@
+diff --git a/source/html/configuration.html b/source/html/configuration.html
+index b9a9b84..32c95b7 100644
+--- a/source/html/configuration.html
++++ b/source/html/configuration.html
+@@ -82,16 +82,6 @@
+         <a class="buttonNavigation" type="inner" href="/channel">📺 Channel</a>
+     </div>
+     
+-    <div class="section-box">
+-        <h2>Cloud Services</h2>
+-        <p><i>Cloud services are used to send data to the cloud. This is useful for monitoring the device
+-                remotely and get the latest firmware updates.</i></p>
+-        <input type="checkbox" id="cloudServices" class="config-input">
+-        <label for="cloudServices">Enable cloud services</label>
+-        <br><br>
+-        <button class="buttonForm" onclick="setCloudServices()" id="setCloudServicesButton">☁️ Set cloud services</button>
+-    </div>
+-
+     <div class="section-box">
+         <h2>LED Brightness</h2>
+         <p><i>LED brightness is used to adjust the brightness of the status LED on the device. Keeping a small
+@@ -590,49 +580,6 @@
+             }
+         }
+ 
+-        function getCloudServices() {
+-            energyApi.getMqttCloudServices()
+-                .then(data => {
+-                    document.getElementById("cloudServices").checked = data.enabled;
+-                })
+-                .catch(error => {
+-                    console.log("Error getting cloud services status. Response: " + error.message);
+-                });
+-        }
+-
+-        async function setCloudServices() {
+-            const button = document.getElementById("setCloudServicesButton");
+-            button.disabled = true;
+-            button.classList.add('loading');
+-
+-            try {
+-                showStatus('Updating cloud services...', 'info');
+-
+-                // First check secrets status
+-                const secretsResponse = await energyApi.getSystemSecrets();
+-                const isEnabled = document.getElementById("cloudServices").checked;
+-
+-                // If no secrets but cloud services is checked, prevent that
+-                if (!secretsResponse.hasSecrets && isEnabled) {
+-                    showStatus('Cannot enable: firmware does not include secrets', 'error');
+-                    document.getElementById("cloudServices").checked = false;
+-                    button.disabled = false;
+-                    button.classList.remove('loading');
+-                    return;
+-                }
+-
+-                // Send the configuration
+-                await energyApi.setMqttCloudServices(isEnabled);
+-
+-                showStatus('Cloud services updated', 'success');
+-            } catch (error) {
+-                showStatus('Error: ' + error.message, 'error');
+-            } finally {
+-                button.disabled = false;
+-                button.classList.remove('loading');
+-            }
+-        }
+-
+         function getLedBrightness() {
+             energyApi.getLedBrightness()
+                 .then(data => {
+@@ -846,38 +793,6 @@
+             }
+         }
+ 
+-        function checkHasSecrets() {
+-            energyApi.getSystemSecrets()
+-                .then(response => {
+-                    // If no secrets available, disable cloud services option
+-                    if (!response.hasSecrets) {
+-                        var cloudServicesCheckbox = document.getElementById("cloudServices");
+-                        cloudServicesCheckbox.disabled = true;
+-                        cloudServicesCheckbox.checked = false;
+-
+-                        // Create warning message if it doesn't exist
+-                        if (!document.getElementById("cloud-services-warning")) {
+-                            var warningDiv = document.createElement("div");
+-                            warningDiv.id = "cloud-services-warning";
+-                            warningDiv.className = "warning-box";
+-                            warningDiv.style.backgroundColor = "#fff3cd";
+-                            warningDiv.style.color = "#856404";
+-                            warningDiv.style.padding = "10px";
+-                            warningDiv.style.borderRadius = "5px";
+-                            warningDiv.style.marginTop = "10px";
+-                            warningDiv.innerHTML = "⚠️ Cloud services require secrets to be included in the firmware. This build doesn't include secrets.";
+-
+-                            // Insert after the cloud services label
+-                            var labelElement = document.querySelector("label[for='cloudServices']");
+-                            labelElement.parentNode.insertBefore(warningDiv, labelElement.nextSibling);
+-                        }
+-                    }
+-                })
+-                .catch(error => {
+-                    console.log("Error checking secrets status:", error.message);
+-                });
+-        }
+-
+         // Sequential API loading to prevent overwhelming the ESP32
+         async function loadConfigurationData() {
+             const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+@@ -886,9 +801,6 @@
+             try {
+                 console.log("Loading configuration data sequentially...");
+ 
+-                await getCloudServices();
+-                await delay(DELAY_BETWEEN_REQUESTS);
+-
+                 await getLedBrightness();
+                 await delay(DELAY_BETWEEN_REQUESTS);
+ 
+@@ -901,7 +813,6 @@
+                 await getNetworkConfiguration();
+                 await delay(DELAY_BETWEEN_REQUESTS);
+ 
+-                await checkHasSecrets();
+ 
+                 console.log("Configuration data loaded successfully");
+ 
+diff --git a/source/html/index.html b/source/html/index.html
+index a95774f..cf8a868 100644
+--- a/source/html/index.html
++++ b/source/html/index.html
+@@ -17,13 +17,13 @@
+     <link rel="stylesheet" type="text/css" href="/css/tooltip.css">
+     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+ 
+-    <title>EnergyMe</title>
++    <title>EnergyMe Home Community Build</title>
+     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+ </head>
+ 
+ <body>
+     <div class="header">EnergyMe</div>
+-    <div class="subheader">Home</div>
++    <div class="subheader">Home Community Build</div>
+     
+     <div class="buttonNavigation-container">
+         <a class="buttonNavigation" type="inner" href="/info">💡 Info</a>
+@@ -1063,17 +1063,6 @@
+     // ============================================================================
+     // STARTUP CHECKS
+     // ============================================================================
+-    async function fetchFirmwareUpdateInfo() {
+-        try {
+-            const data = await energyApi.getFirmwareUpdateInfo();
+-            if (data.isLatest === false) {
+-                document.querySelector('.buttonNavigation[href="/update"]').innerHTML += ' &#x1F514';
+-            }
+-        } catch (error) {
+-            console.error('Error fetching firmware update info:', error);
+-        }
+-    }
+-
+     async function checkDefaultPassword() {
+         try {
+             const authStatus = await energyApi.getAuthStatus();
+@@ -1092,7 +1081,6 @@
+         ChartHelpers.initSparkline();
+         
+         await initializePage();
+-        await fetchFirmwareUpdateInfo();
+         await checkDefaultPassword();
+         
+         PowerFlowHelpers.setupSparklineHovers(PowerFlowState.flowHistory, PowerFlowState.loadHistory, PowerFlowConfig.NODE_COLORS);
+diff --git a/source/html/info.html b/source/html/info.html
+index b5ba295..bfb15bc 100644
+--- a/source/html/info.html
++++ b/source/html/info.html
+@@ -289,9 +289,6 @@
+                     <span class="info-label"><span class="emoji">🔗</span>GitHub</span>
+                     <span class="info-value" id="githubUrl">Loading...</span>
+                 </div>
+-                <div style="margin-top: 12px; padding: 10px; background: #f0f8ff; border-left: 3px solid #3498db; border-radius: 4px; font-size: 0.85rem; color: #555;">
+-                    <strong>📊 Telemetry:</strong> Optional anonymous stats sent once per boot. <a href="https://github.com/jibrilsharafi/EnergyMe-Home#privacy--telemetry" target="_blank" style="color: #3498db;">Details</a>
+-                </div>
+             </div>
+ 
+             <!-- Firmware Information Card -->
+@@ -882,7 +879,7 @@
+         // Initial load and periodic updates
+         document.addEventListener('DOMContentLoaded', function() {
+             fetchSystemInfo();
+-            setInterval(fetchSystemInfo, 5000); // Update every 5 seconds
++            setInterval(fetchSystemInfo, 30000); // Update every 30 seconds (leaves time for the login popup)
+         });
+     </script>
+     <script src="/js/tooltip.js"></script>
+diff --git a/source/html/update.html b/source/html/update.html
+index 8635570..93ac0db 100644
+--- a/source/html/update.html
++++ b/source/html/update.html
+@@ -193,20 +193,6 @@
+         <p><span class='list-key'>Date:</span><span id='current-firmware-date' class='list-value'></span></p>
+     </div>
+ 
+-    <div id="update-info" class="section-box">
+-        <h2>Latest update available</h2>
+-        <div id="update-details" style="display: none;">
+-            <p><span class='list-key'>Version:</span><span id='update-version' class='list-value'></span></p>
+-            <p><span class='list-key'>Date:</span><span id='update-date' class='list-value'></span></p>
+-            <p><span class='list-key'>URL:</span><a id='update-url' href='' target='_blank'
+-                    title="Click to download the firmware update. Then, choose the file and click 'Update'">Download</a>
+-            </p>
+-            <p><span class='list-key'>Changelog:</span><a id='update-changelog' href='' target='_blank'
+-                    title="Click to see the changelog">Changelog</a></p>
+-        </div>
+-        <p id="no-update" class="light-grey-box">Latest version installed</p>
+-    </div>
+-
+     <div id="rollback" class="section-box">
+         <h2>Firmware Rollback</h2>
+         <p>You can revert to the previous firmware version stored in the other partition. This is useful if the current
+@@ -475,53 +461,6 @@
+                 });
+         }
+ 
+-        function getFirmwareUpdateInfo() {
+-            // Use the unified API via the API client
+-            energyApi.getFirmwareUpdateInfo()
+-                .then(data => {
+-                    updateFirmwareInfoUI(data);
+-                })
+-                .catch(error => {
+-                    console.error('Error fetching firmware info:', error);
+-                    document.getElementById("update-details").style.display = "none";
+-                    document.getElementById("no-update").style.display = "block";
+-                });
+-        }        
+-        
+-        function updateFirmwareInfoUI(data) {
+-            if (!data || (!data.availableVersion && data.isLatest)) {
+-                document.getElementById("update-details").style.display = "none";
+-                document.getElementById("no-update").style.display = "block";
+-                return;
+-            }
+-
+-            document.getElementById("update-version").innerHTML = data.availableVersion || 'N/A';
+-            document.getElementById("update-date").innerHTML = data.releaseDate || data.buildDate || 'N/A';
+-
+-            if (data.updateUrl) {
+-                document.getElementById("update-url").href = data.updateUrl;
+-                document.getElementById("update-url").parentElement.style.display = "block";
+-            } else {
+-                document.getElementById("update-url").parentElement.style.display = "none";
+-            }
+-
+-            if (data.changelogUrl) {
+-                document.getElementById("update-changelog").href = data.changelogUrl;
+-                document.getElementById("update-changelog").parentElement.style.display = "block";
+-            } else {
+-                document.getElementById("update-changelog").parentElement.style.display = "none";
+-            }
+-
+-            // Show/hide update sections based on isLatest flag
+-            if (data.isLatest) {
+-                document.getElementById("update-details").style.display = "none";
+-                document.getElementById("no-update").style.display = "block";
+-            } else {
+-                document.getElementById("update-details").style.display = "block";
+-                document.getElementById("no-update").style.display = "none";
+-            }
+-        }
+-
+         function saveFirmwareInfoLocally(firmwareInfo) {
+             // Optional: Save to localStorage for offline use
+             if (firmwareInfo) {
+@@ -745,7 +684,6 @@
+ 
+         document.addEventListener("DOMContentLoaded", function () {
+             getDeviceInfo();
+-            getFirmwareUpdateInfo();
+         });
+     </script>
+ </body>
+diff --git a/source/include/ade7953.h b/source/include/ade7953.h
+index 9e003f7..58adc10 100644
+--- a/source/include/ade7953.h
++++ b/source/include/ade7953.h
+@@ -18,7 +18,6 @@
+ #include "ade7953registers.h"
+ #include "multiplexer.h"
+ #include "customtime.h"
+-#include "mqtt.h"
+ #include "binaries.h"
+ #include "constants.h"
+ #include "structs.h"
+diff --git a/source/include/awsconfig.h b/source/include/awsconfig.h
+deleted file mode 100644
+index 86e0204..0000000
+--- a/source/include/awsconfig.h
++++ /dev/null
+@@ -1,35 +0,0 @@
+-// SPDX-License-Identifier: GPL-3.0-or-later
+-// Copyright (C) 2025 Jibril Sharafi
+-
+-#pragma once
+-
+-// Can be public. If the endpoint will change, it justn need to be updated here and an OTA deployed.
+-constexpr const char* AWS_IOT_CORE_ENDPOINT = "a4c07oxnykeeh-ats.iot.eu-central-1.amazonaws.com";
+-
+-// The name of the IoT Core rule that will route messages to the right place using the Basic Ingest functionality (allowing for cheaper MQTT messages).
+-constexpr const char* AWS_IOT_CORE_RULE_METER = "energyme_home_meter";
+-constexpr const char* AWS_IOT_CORE_RULE_LOG = "energyme_home_log_v1";
+-
+-// Amazon Root CA 1 - can be public
+-// https://www.amazontrust.com/repository/AmazonRootCA1.pem
+-constexpr const char* AWS_IOT_CORE_CA_CERT = 
+-"-----BEGIN CERTIFICATE-----\n"
+-"MIIDQTCCAimgAwIBAgITBmyfz5m/jAo54vB4ikPmljZbyjANBgkqhkiG9w0BAQsF\n"
+-"ADA5MQswCQYDVQQGEwJVUzEPMA0GA1UEChMGQW1hem9uMRkwFwYDVQQDExBBbWF6\n"
+-"b24gUm9vdCBDQSAxMB4XDTE1MDUyNjAwMDAwMFoXDTM4MDExNzAwMDAwMFowOTEL\n"
+-"MAkGA1UEBhMCVVMxDzANBgNVBAoTBkFtYXpvbjEZMBcGA1UEAxMQQW1hem9uIFJv\n"
+-"b3QgQ0EgMTCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALJ4gHHKeNXj\n"
+-"ca9HgFB0fW7Y14h29Jlo91ghYPl0hAEvrAIthtOgQ3pOsqTQNroBvo3bSMgHFzZM\n"
+-"9O6II8c+6zf1tRn4SWiw3te5djgdYZ6k/oI2peVKVuRF4fn9tBb6dNqcmzU5L/qw\n"
+-"IFAGbHrQgLKm+a/sRxmPUDgH3KKHOVj4utWp+UhnMJbulHheb4mjUcAwhmahRWa6\n"
+-"VOujw5H5SNz/0egwLX0tdHA114gk957EWW67c4cX8jJGKLhD+rcdqsq08p8kDi1L\n"
+-"93FcXmn/6pUCyziKrlA4b9v7LWIbxcceVOF34GfID5yHI9Y/QCB/IIDEgEw+OyQm\n"
+-"jgSubJrIqg0CAwEAAaNCMEAwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMC\n"
+-"AYYwHQYDVR0OBBYEFIQYzIU07LwMlJQuCFmcx7IQTgoIMA0GCSqGSIb3DQEBCwUA\n"
+-"A4IBAQCY8jdaQZChGsV2USggNiMOruYou6r4lK5IpDB/G/wkjUu0yKGX9rbxenDI\n"
+-"U5PMCCjjmCXPI6T53iHTfIUJrU6adTrCC2qJeHZERxhlbI1Bjjt/msv0tadQ1wUs\n"
+-"N+gDS63pYaACbvXy8MWy7Vu33PqUXHeeE6V/Uq2V8viTO96LXFvKWlJbYK8U90vv\n"
+-"o/ufQJVtMVT8QtPHRh8jrdkPSHCa2XV4cdFyQzR1bldZwgJcJmApzyMZFo6IQ6XU\n"
+-"5MsI+yMRQ+hDKXJioaldXgjUkK642M4UwtBV8ob2xJNDd2ZhwLnoQdeXeGADbkpy\n"
+-"rqXRfboQnoZsG4q5WTP468SQvvG5\n"
+-"-----END CERTIFICATE-----\n";
+diff --git a/source/include/binaries.h b/source/include/binaries.h
+index 14967bb..f66b9cd 100644
+--- a/source/include/binaries.h
++++ b/source/include/binaries.h
+@@ -39,16 +39,3 @@ extern const char waveform_html[] asm("_binary_html_waveform_html_start");
+ // Swagger UI
+ extern const char swagger_yaml[] asm("_binary_resources_swagger_yaml_start");
+ extern const char favicon_svg[] asm("_binary_resources_favicon_svg_start");
+-
+-// AWS IoT Core secrets
+-// --------------------------------------------------
+-#ifdef HAS_SECRETS
+-extern const char aws_iot_core_cert_certclaim[] asm("_binary_secrets_certclaim_pem_start");
+-extern const char aws_iot_core_cert_privateclaim[] asm("_binary_secrets_privateclaim_pem_start");
+-extern const char preshared_encryption_key[] asm("_binary_secrets_encryptionkey_txt_start");
+-#else
+-// Empty placeholders when secrets are not available
+-extern const char aws_iot_core_cert_certclaim[];
+-extern const char aws_iot_core_cert_privateclaim[];
+-extern const char preshared_encryption_key[];
+-#endif
+\ No newline at end of file
+diff --git a/source/include/constants.h b/source/include/constants.h
+index 5ed97df..4037d33 100644
+--- a/source/include/constants.h
++++ b/source/include/constants.h
+@@ -17,14 +17,9 @@
+ // Product info
+ #define COMPANY_NAME "EnergyMe"
+ #define PRODUCT_NAME "Home"
+-#define FULL_PRODUCT_NAME "EnergyMe - Home"
++#define FULL_PRODUCT_NAME "EnergyMe - Home Community Build"
+ #define PRODUCT_DESCRIPTION "An open-source energy monitoring system for home use, capable of monitoring up to 17 circuits."
+ #define GITHUB_URL "https://github.com/jibrilsharafi/EnergyMe-Home"
+-#define GITHUB_API_RELEASES_URL "https://api.github.com/repos/jibrilsharafi/EnergyMe-Home/releases?per_page=100"
+-#define GITHUB_API_TAGS_URL "https://api.github.com/repos/jibrilsharafi/EnergyMe-Home/tags?per_page=100"
+-// Deterministic v1.x asset/changelog URL patterns (printf format: version "X.Y.Z")
+-#define GITHUB_DOWNLOAD_URL_PATTERN "https://github.com/jibrilsharafi/EnergyMe-Home/releases/download/v%s/energyme_home_%s_nosecrets.bin"
+-#define GITHUB_CHANGELOG_URL_PATTERN "https://github.com/jibrilsharafi/EnergyMe-Home/releases/tag/v%s"
+ #define AUTHOR "Jibril Sharafi"
+ #define AUTHOR_EMAIL "jibril.sharafi@gmail.com"
+ 
+diff --git a/source/include/crashmonitor.h b/source/include/crashmonitor.h
+index f993df6..93451c5 100644
+--- a/source/include/crashmonitor.h
++++ b/source/include/crashmonitor.h
+@@ -14,7 +14,6 @@
+ 
+ #include "constants.h"
+ #include "globals.h"
+-#include "mqtt.h"
+ #include "structs.h"
+ #include "utils.h"
+ 
+diff --git a/source/include/customlog.h b/source/include/customlog.h
+index 9ddf5d7..99dadd2 100644
+--- a/source/include/customlog.h
++++ b/source/include/customlog.h
+@@ -10,7 +10,6 @@
+ #include <freertos/queue.h>
+ 
+ // Project includes
+-#include "mqtt.h"
+ #include "customwifi.h"
+ #include "structs.h"
+ #include "constants.h"
+diff --git a/source/include/customserver.h b/source/include/customserver.h
+index 0d5f4e8..efaeb02 100644
+--- a/source/include/customserver.h
++++ b/source/include/customserver.h
+@@ -22,7 +22,6 @@
+ #include "customlog.h"
+ #include "custommqtt.h"
+ #include "customtime.h"
+-#include "mqtt.h"
+ #include "influxdbclient.h"
+ #include "ade7953.h"
+ #include "globals.h"
+diff --git a/source/include/customtime.h b/source/include/customtime.h
+index 32f0c36..8dc2efc 100644
+--- a/source/include/customtime.h
++++ b/source/include/customtime.h
+@@ -10,9 +10,6 @@
+ #include "constants.h"
+ #include "utils.h"
+ 
+-#define NTP_SERVER_1 "pool.ntp.org"
+-#define NTP_SERVER_2 "time.google.com"
+-#define NTP_SERVER_3 "162.159.200.1" // Cloudflare NTP server IP as fallback if DNS fails
+ 
+ #define TIME_SYNC_INTERVAL (60 * 60 * 1000)
+ #define TIME_SYNC_RETRY_IF_NOT_SYNCHED (60 * 1000)
+diff --git a/source/include/customwifi.h b/source/include/customwifi.h
+index 10048b6..f23a365 100644
+--- a/source/include/customwifi.h
++++ b/source/include/customwifi.h
+@@ -14,7 +14,6 @@
+ #include <WiFiManager.h>
+ #include <WiFiClientSecure.h>
+ 
+-#include "awsconfig.h"
+ #include "constants.h"
+ #include "globals.h"
+ #include "led.h"
+@@ -27,7 +26,8 @@
+ #define WIFI_CONFIG_PORTAL_SSID "EnergyMe"
+ #define WIFI_HOSTNAME_PREFIX "energyme-home"
+ 
+-#define WIFI_CONNECT_TIMEOUT_SECONDS 10
++#define WIFI_CONNECT_TIMEOUT_SECONDS 20
++#define WIFI_INITIAL_RETRY_DELAY_SECONDS 10 // Pause between initial connection rounds (community build never restarts for this)
+ #define WIFI_CONNECT_TIMEOUT_POWER_RESET_SECONDS (5 * 60)  // Extended timeout after power reset (router likely rebooting)
+ #define WIFI_PORTAL_TIMEOUT_SECONDS (5 * 60)        // Leave enough time to avoid the user being locked out while providing the credentials, but not too high to ensure we retry the connection to the saved WiFi
+ #define WIFI_INITIAL_MAX_RECONNECT_ATTEMPTS 3       // How many times to try connecting (with timeout) before giving up
+@@ -40,9 +40,6 @@
+ #define MAX_LOG_SIZE_DIAGNOSTIC_FALLBACK_PAGE (8 * 1024) // Maximum log size to include in diagnostic fallback page
+ 
+ // Connectivity test parameters - lightweight TCP connect to public DNS (no DNS lookup needed, rarely blocked)
+-#define CONNECTIVITY_TEST_TIMEOUT_MS (3 * 1000)           // Timeout for connectivity tests
+-#define CONNECTIVITY_TEST_IP "8.8.8.8"  // Google Public DNS - stable, reliable, no DNS lookup needed
+-#define CONNECTIVITY_TEST_PORT 53                   // DNS port - rarely blocked by firewalls
+ 
+ #define MDNS_HOSTNAME "energyme"
+ 
+@@ -99,23 +96,13 @@ struct WifiConfiguration {
+     }
+ };
+ 
+-// Open Source Telemetry
+-// =====================
+-// NOTE: Build-time flag ENABLE_OPEN_SOURCE_TELEMETRY controls whether telemetry is sent.
+-//       Set -DENABLE_OPEN_SOURCE_TELEMETRY=0 or remove the define to disable.
+-#define TELEMETRY_URL "vd2obqbugurdyhbf4iaxrzmk4i0njltb.lambda-url.eu-west-1.on.aws"
+-#define TELEMETRY_PORT 443
+-#define TELEMETRY_PATH "/"
+-#define TELEMETRY_TIMEOUT_MS (1 * 1000) // Very short timeout since we don't really care about the response
+-#define TELEMETRY_JSON_BUFFER_SIZE 512 // Sufficient for {device_id, firmware_version, sketch_md5}
+ 
+ namespace CustomWifi
+ {
+     bool begin();
+     void stop();
+     
+-    bool isFullyConnected(bool requireInternet = false);
+-    bool testConnectivity(); // Test actual network connectivity (check gateway and DNS)
++    bool isFullyConnected();
+     void forceReconnect();   // Force immediate WiFi reconnection
+ 
+     void resetWifi();
+diff --git a/source/include/mqtt.h b/source/include/mqtt.h
+deleted file mode 100644
+index cdb5f37..0000000
+--- a/source/include/mqtt.h
++++ /dev/null
+@@ -1,177 +0,0 @@
+-// SPDX-License-Identifier: GPL-3.0-or-later
+-// Copyright (C) 2025 Jibril Sharafi
+-
+-#ifdef HAS_SECRETS
+-#pragma once
+-
+-#include <AdvancedLogger.h>
+-#include <Arduino.h>
+-#include <ArduinoJson.h>
+-#include <HTTPClient.h>
+-#include <Preferences.h>
+-#include <PubSubClient.h>
+-#include <StreamUtils.h>
+-#include <WiFiClientSecure.h>
+-#include "esp_https_ota.h"
+-#include "esp_http_client.h"
+-#include "mbedtls/base64.h"
+-#include "mbedtls/gcm.h"
+-#include "mbedtls/sha256.h"
+-
+-#include "ade7953.h"
+-#include "awsconfig.h"
+-#include "binaries.h"
+-#include "constants.h"
+-#include "customtime.h"
+-#include "customwifi.h"
+-#include "customlog.h"
+-#include "globals.h"
+-#include "structs.h"
+-#include "utils.h"
+-
+-#define MQTT_TASK_NAME "mqtt_task"
+-#define MQTT_TASK_STACK_SIZE (7 * 1024) // Around 6 kB usage
+-#define MQTT_TASK_PRIORITY 3
+-
+-#define MQTT_LOG_QUEUE_SIZE (256 * 1024) // Generous log size (in bytes) thanks to PSRAM
+-#define MQTT_METER_QUEUE_SIZE (64 * 1024) // Size in bytes to allocate to PSRAM
+-#define QUEUE_WAIT_TIMEOUT 100 // Amount of milliseconds to wait if the queue is full or busy
+-
+-// AWS IoT Jobs OTA constants
+-#define OTA_TASK_NAME "ota_task"
+-#define OTA_TASK_STACK_SIZE (12 * 1024) // Has to be big to allow for the presigned S3 URL to be handled
+-#define OTA_TASK_PRIORITY 5
+-#define OTA_STATUS_CHECK_INTERVAL (1 * 1000)
+-#define OTA_HTTPS_BUFFER_SIZE_TX (2 * 1024)
+-#define OTA_PRESIGNED_URL_BUFFER_SIZE (4 * 1024) // The presigned S3 URL can be very long
+-#define MQTT_OTA_SIZE_REPORT_UPDATE (128 * 1024)
+-
+-// OTA validation constants
+-#define OTA_VALIDATION_TASK_NAME "ota_validation_task"
+-#define OTA_VALIDATION_TASK_STACK_SIZE (6 * 1024)
+-#define OTA_VALIDATION_TASK_PRIORITY 2
+-#define OTA_VALIDATION_TIMEOUT (5 * 60 * 1000) // Stable operation before marking OTA as successful
+-#define OTA_VALIDATION_CHECK_INTERVAL (10 * 1000) // Check periodically during validation period
+-#define MQTT_PREFERENCES_OTA_JOB_ID_KEY "ota_job_id"
+-#define MQTT_PREFERENCES_OTA_PENDING_KEY "ota_pending"
+-#define MQTT_PREFERENCES_OTA_EXPECTED_SHA256_KEY "ota_sha256" // Expected firmware SHA256 for validation
+-
+-// MQTT buffer sizes - all moved to PSRAM for better memory utilization
+-#define MQTT_BUFFER_SIZE (5 * 1024) // Needs to be at least 4 kB for the certificates
+-#define MQTT_SUBSCRIBE_MESSAGE_BUFFER_SIZE (32 * 1024) // PSRAM buffer for MQTT subscribe messages (reduced for efficiency)
+-#define CERTIFICATE_BUFFER_SIZE (16 * 1024)   // PSRAM buffer for certificate storage (was 4KB)
+-#define MINIMUM_CERTIFICATE_LENGTH 128 // Minimum length for valid certificates (to avoid empty strings)
+-#define CORE_DUMP_CHUNK_SIZE (4 * 1024) // Do not exceed 4kB to avoid stability issues
+-
+-#ifdef ENV_PROD
+-#define DEFAULT_CLOUD_SERVICES_ENABLED true // In prod, enable by default
+-#else
+-#define DEFAULT_CLOUD_SERVICES_ENABLED false // Leave manual connection
+-#endif
+-#define DEFAULT_SEND_POWER_DATA_ENABLED true // Send all the data by default
+-#define DEFAULT_MQTT_LOG_LEVEL_INT 2 // Default minimum log level for MQTT publishing (INFO = 2)
+-
+-#define MQTT_MAX_INTERVAL_METER_PUBLISH (60 * 1000) // The maximum interval between two meter payloads
+-#define MQTT_MAX_INTERVAL_SYSTEM_DYNAMIC_PUBLISH (60 * 60 * 1000)  // 1 hour since the data does not change frequently (and sent on reboot/reconnection anyway)
+-#define MQTT_MAX_INTERVAL_STATISTICS_PUBLISH (6 * 60 * 60 * 1000)  // 6 hours since they are cumulative counters (and sent on reboot/reconnection anyway)
+-
+-#define MQTT_OVERRIDE_KEEPALIVE 30 // 30 is the minimum value supported by AWS IoT Core (in seconds)
+-
+-#define MQTT_CLAIM_MAX_CONNECTION_PUBLISH_ATTEMPT 10 // The maximum number of attempts to connect or publish to AWS IoT Core MQTT broker for claiming certificates
+-#define MQTT_CLAIM_INITIAL_RETRY_INTERVAL (5 * 1000) // Base delay for exponential backoff in milliseconds
+-#define MQTT_CLAIM_MAX_RETRY_INTERVAL (60 * 60 * 1000) // Maximum delay for exponential backoff in milliseconds
+-#define MQTT_CLAIM_RETRY_MULTIPLIER 2 // Multiplier for exponential backoff
+-#define MQTT_CLAIM_TIMEOUT (30 * 1000) // Timeout for claiming certificates (in milliseconds)
+-
+-#define MQTT_LOOP_INTERVAL 100 // Interval between two MQTT loop checks
+-#define MQTT_CLAIMING_INTERVAL (1 * 1000) // Interval between two MQTT claiming checks
+-#define MQTT_METER_ESTIMATED_PER_ENTRY 35 // Estimated size in bytes of each meter entry (unix ms, channel, active power, pf)
+-#define MQTT_METER_ESTIMATED_ENERGY_VOLTAGE_OVERHEAD_BYTES 500 // Estimated overhead in bytes for energy and voltage data in the payload
+-#define AWS_IOT_CORE_MQTT_PAYLOAD_MINIMUM_BILLABLE (5 * 1024) // This is the minimum billable size for AWS IoT Core, so it makes little sense to send smaller payloads
+-#define AWS_IOT_CORE_MQTT_PAYLOAD_LIMIT (128 * 1024) // Limit of AWS
+-#define MQTT_METER_PAYLOAD_THRESHOLD_MULTIPLIER 0.95 // Multiplier to avoid reaching exactly the limit
+-
+-#define MQTT_INITIAL_RETRY_INTERVAL (15 * 1000) // Base delay for exponential backoff in milliseconds
+-#define MQTT_MAX_RETRY_INTERVAL (60 * 60 * 1000) // Maximum delay for exponential backoff in milliseconds
+-#define MQTT_RETRY_MULTIPLIER 2 // Multiplier for exponential backoff
+-#define MQTT_MAX_CONNECTION_ATTEMPTS 10 // Maximum number of connection attempts before restarting the device. High since we don't want a reboot cycle
+-#define MQTT_PREFERENCES_IS_CLOUD_SERVICES_ENABLED_KEY "en_cloud"
+-#define MQTT_PREFERENCES_SEND_POWER_DATA_KEY "send_power"
+-#define MQTT_PREFERENCES_MQTT_LOG_LEVEL_KEY "log_level_int"
+-
+-// Cloud services
+-// --------------------
+-// Reserved topics
+-#define AWS_TOPIC "$aws"
+-#define MQTT_BASIC_INGEST AWS_TOPIC "/rules"
+-#define MQTT_THINGS AWS_TOPIC "/things"
+-
+-// Certificates path
+-#define PREFS_KEY_CERTIFICATE "certificate"
+-#define PREFS_KEY_PRIVATE_KEY "private_key"
+-
+-// EnergyMe - Home | Custom MQTT topics
+-// Base topics
+-#define MQTT_TOPIC_1 "energyme"
+-#define MQTT_TOPIC_2 "home"
+-
+-// Publish topics
+-#define MQTT_TOPIC_METER "meter"
+-#define MQTT_TOPIC_SYSTEM_STATIC "system/static"
+-#define MQTT_TOPIC_SYSTEM_DYNAMIC "system/dynamic"
+-#define MQTT_TOPIC_CHANNEL "channel"
+-#define MQTT_TOPIC_STATISTICS "statistics"
+-#define MQTT_TOPIC_CRASH "crash"
+-#define MQTT_TOPIC_LOG "log"
+-#define MQTT_TOPIC_PROVISIONING_REQUEST "provisioning/request"
+-
+-// Subscribe topics
+-#define MQTT_TOPIC_SUBSCRIBE_COMMAND "command"
+-#define MQTT_TOPIC_SUBSCRIBE_PROVISIONING_RESPONSE "provisioning/response"
+-#define MQTT_TOPIC_SUBSCRIBE_JOBS "jobs"
+-#define MQTT_TOPIC_SUBSCRIBE_QOS 1
+-
+-// AWS IoT Core endpoint
+-#define AWS_IOT_CORE_PORT 8883
+-
+-struct PublishMqtt
+-{
+-  bool meter;
+-  bool systemDynamic;
+-  bool systemStatic;
+-  bool channel;
+-  bool statistics;
+-  bool crash;
+-  bool requestOta;
+-
+-  PublishMqtt() : 
+-    meter(false), // Need to fill queue first
+-    systemDynamic(true), 
+-    systemStatic(true), 
+-    channel(true), 
+-    statistics(true), 
+-    crash(false), // May not be present
+-    requestOta(true) {} // Always require on connection
+-};
+-
+-namespace Mqtt
+-{
+-    void begin();
+-    void stop();
+-
+-    // Cloud services methods
+-    void setCloudServicesEnabled(bool enabled);
+-    bool isCloudServicesEnabled();
+-    
+-    // Public methods for requesting MQTT publications
+-    void requestChannelPublish();
+-    void requestCrashPublish();
+-    
+-    // Public methods for pushing data to queues
+-    void pushLog(const LogEntry& entry);
+-    void pushMeter(const PayloadMeter& payload);
+-
+-    TaskInfo getMqttTaskInfo();
+-    TaskInfo getMqttOtaTaskInfo();
+-}
+-#endif
+\ No newline at end of file
+diff --git a/source/js/api-client.js b/source/js/api-client.js
+index db4c11e..24264d4 100644
+--- a/source/js/api-client.js
++++ b/source/js/api-client.js
+@@ -12,8 +12,8 @@ class EnergyMeAPI {
+             'Content-Type': 'application/json',
+             'Connection': 'close'  // Prevent keep-alive to reduce ESP32 load
+         };
+-        this.getTimeoutMs = 5000;
+-        this.otherTimeoutMs = 10000;
++        this.getTimeoutMs = 30000; // long enough to type credentials into the browser login popup
++        this.otherTimeoutMs = 30000;
+         this.longTimeoutMs = 30000; // For operations that may take longer (e.g. backups)
+     }
+ 
+@@ -314,13 +314,6 @@ class EnergyMeAPI {
+         return this.post(url);
+     }
+ 
+-    /**
+-     * Get firmware update info
+-     */
+-    async getFirmwareUpdateInfo() {
+-        return this.get('firmware/update-info');
+-    }
+-
+     /**
+      * Get crash info
+      */
+@@ -434,13 +427,6 @@ class EnergyMeAPI {
+         return this.get('system/statistics');
+     }
+ 
+-    /**
+-     * Get system secrets status
+-     */
+-    async getSystemSecrets() {
+-        return this.get('system/secrets');
+-    }
+-
+     /**
+      * Get logs
+      */
+@@ -469,20 +455,6 @@ class EnergyMeAPI {
+         return this.post('custom-mqtt/config/reset');
+     }
+ 
+-    /**
+-     * Get MQTT cloud services status
+-     */
+-    async getMqttCloudServices() {
+-        return this.get('mqtt/cloud-services');
+-    }
+-
+-    /**
+-     * Set MQTT cloud services status
+-     */
+-    async setMqttCloudServices(enabled) {
+-        return this.put('mqtt/cloud-services', { enabled });
+-    }
+-
+     /**
+      * Get InfluxDB status
+      */
+diff --git a/source/platformio.ini b/source/platformio.ini
+index 811e523..c12ee60 100644
+--- a/source/platformio.ini
++++ b/source/platformio.ini
+@@ -93,14 +93,6 @@ common_build_flags =
+ 	; === Environment Info ===
+ 	-D BUILD_ENV_NAME=$PIOENV ; Useful for giving directly the path to analyse the ELF file
+ 
+-	; === Open Source Telemetry ===
+-	; Anonymous usage statistics to help track project adoption
+-	; Sends: SHA-256 hashed device ID, firmware version, sketch MD5 hash
+-	; When: Once per boot after WiFi connection
+-	; Privacy: No personal data, no tracking, no analytics beyond device count
+-	; Implementation: See src/customwifi.cpp (_sendOpenSourceTelemetry function)
+-	; Set to 1 to enable, set to 0 or remove to disable
+-	-DENABLE_OPEN_SOURCE_TELEMETRY=1
+ 
+ ; Suppress library warnings globally (all libraries, not source code)
+ ; These are compiler flags applied before build_src_flags, so libraries get suppressed
+@@ -143,7 +135,6 @@ build_flags =
+ 	-fstack-usage                             ; Generate stack usage files (.su)
+ 
+ 	; === Application Defines ===
+-	-DHAS_SECRETS                             ; Secrets are embedded in this build
+ 	-DENV_DEV                                 ; Development environment
+ 
+ 	; === ESP32 Debug Configuration ===
+@@ -176,10 +167,6 @@ lib_deps = ${common.lib_deps}
+ board_build.embed_txtfiles =
+ 	${common.board_build.embed_txtfiles}
+ 	
+-	; === Secrets (Provisioning certificates - NOT DEVICE SPECIFIC) ===
+-	secrets/privateclaim.pem
+-	secrets/certclaim.pem
+-	secrets/encryptionkey.txt
+ 
+ 
+ ; ============================================================================
+@@ -264,7 +251,6 @@ build_flags =
+ 	-DNDEBUG                                  ; Disable assertions
+ 
+ 	; === Application Defines ===
+-	-DHAS_SECRETS                             ; Secrets are embedded in this build
+ 	-DENV_PROD                                ; Production environment
+ 
+ 	; === ESP32 Debug Configuration ===
+@@ -295,10 +281,6 @@ lib_deps = ${common.lib_deps}
+ board_build.embed_txtfiles =
+ 	${common.board_build.embed_txtfiles}
+ 
+-	; === Secrets (Provisioning certificates - NOT DEVICE SPECIFIC) ===
+-	secrets/privateclaim.pem
+-	secrets/certclaim.pem
+-	secrets/encryptionkey.txt
+ 
+ 
+ ; ============================================================================
+diff --git a/source/resources/swagger.yaml b/source/resources/swagger.yaml
+index be48aaa..774d090 100644
+--- a/source/resources/swagger.yaml
++++ b/source/resources/swagger.yaml
+@@ -379,23 +379,6 @@ paths:
+         '200':
+           $ref: '#/components/responses/Success'
+ 
+-  /api/v1/system/secrets:
+-    get:
+-      summary: Check secrets availability
+-      description: Check if the system has secrets/certificates available
+-      tags:
+-        - System
+-      responses:
+-        '200':
+-          description: Secrets status
+-          content:
+-            application/json:
+-              schema:
+-                type: object
+-                properties:
+-                  hasSecrets:
+-                    type: boolean
+-
+   /api/v1/system/time:
+     get:
+       summary: Get system time
+@@ -461,46 +444,6 @@ paths:
+         '400':
+           $ref: '#/components/responses/BadRequest'
+ 
+-  /api/v1/firmware/update-info:
+-    get:
+-      summary: Get firmware update information
+-      description: Get information about current firmware version, build details, and available updates
+-      tags:
+-        - System
+-      responses:
+-        '200':
+-          description: Firmware update information
+-          content:
+-            application/json:
+-              schema:
+-                type: object
+-                properties:
+-                  currentVersion:
+-                    type: string
+-                    description: Current firmware version
+-                    example: "00.11.09"
+-                  buildDate:
+-                    type: string
+-                    description: Firmware build date
+-                    example: "Aug  3 2025"
+-                  buildTime:
+-                    type: string
+-                    description: Firmware build time
+-                    example: "14:30:25"
+-                  availableVersion:
+-                    type: string
+-                    description: Available firmware version for update (if available)
+-                    example: "00.11.10"
+-                  updateUrl:
+-                    type: string
+-                    description: URL for firmware update download (if available)
+-                    example: "https://github.com/jibrilsharafi/EnergyMe-Home/releases/download/v00.11.10/firmware.bin"
+-                  isLatest:
+-                    type: boolean
+-                    description: Whether the latest firmware version is installed
+-                    example: false
+-
+-  # File Operations endpoints
+   /api/v1/list-files:
+     get:
+       summary: List LittleFS files
+@@ -1618,59 +1561,6 @@ paths:
+         '500':
+           $ref: '#/components/responses/InternalServerError'
+ 
+-  /api/v1/mqtt/cloud-services:
+-    get:
+-      summary: Get cloud services status
+-      description: Get the current status of cloud services (enabled/disabled)
+-      tags:
+-        - MQTT
+-      responses:
+-        '200':
+-          description: Current cloud services status
+-          content:
+-            application/json:
+-              schema:
+-                type: object
+-                required:
+-                  - enabled
+-                properties:
+-                  enabled:
+-                    type: boolean
+-                    description: Whether cloud services are enabled
+-                    example: true
+-        '500':
+-          $ref: '#/components/responses/InternalServerError'
+-    put:
+-      summary: Set cloud services status
+-      description: Enable or disable cloud services
+-      tags:
+-        - MQTT
+-      requestBody:
+-        required: true
+-        content:
+-          application/json:
+-            schema:
+-              type: object
+-              required:
+-                - enabled
+-              properties:
+-                enabled:
+-                  type: boolean
+-                  description: Whether to enable or disable cloud services
+-                  example: true
+-      responses:
+-        '200':
+-          description: Cloud services status updated successfully
+-          content:
+-            application/json:
+-              schema:
+-                $ref: '#/components/schemas/SuccessResponse'
+-        '400':
+-          $ref: '#/components/responses/BadRequest'
+-        '500':
+-          $ref: '#/components/responses/InternalServerError'
+-
+-  # InfluxDB endpoints
+   /api/v1/influxdb/config:
+     get:
+       summary: Get InfluxDB configuration
+diff --git a/source/src/ade7953.cpp b/source/src/ade7953.cpp
+index 611c71f..83f8cf9 100644
+--- a/source/src/ade7953.cpp
++++ b/source/src/ade7953.cpp
+@@ -162,7 +162,6 @@ namespace Ade7953
+     static bool _readMeterValues(uint8_t channelIndex, uint64_t linecycUnixTime);
+     static void _purgeEnergyRegisters(Ade7953Channel ade7953Channel);
+     static bool _processChannelReading(uint8_t channelIndex, uint64_t linecycUnix);
+-    static void _addMeterDataToPayload(uint8_t channelIndex);
+ 
+     // ADE7953 register writing functions
+     static void _setLinecyc(uint32_t linecyc);
+@@ -760,9 +759,6 @@ namespace Ade7953
+ 
+         _updateChannelData(channelIndex);
+         _saveChannelDataToPreferences(channelIndex);
+-        #ifdef HAS_SECRETS
+-        Mqtt::requestChannelPublish();
+-        #endif
+ 
+         // Detect role change
+         bool detected = (oldRole != channelData.role);
+@@ -3729,39 +3725,11 @@ namespace Ade7953
+ 
+     bool _processChannelReading(uint8_t channelIndex, uint64_t linecycUnix) {
+         if (!_readMeterValues(channelIndex, linecycUnix)) return false;
+-        _addMeterDataToPayload(channelIndex);
+         _printMeterValues(channelIndex);
+ 
+         return true;
+     }
+ 
+-    void _addMeterDataToPayload(uint8_t channelIndex) {
+-        #ifdef HAS_SECRETS
+-
+-        LOG_VERBOSE("Adding meter data to payload for channel %u", channelIndex);
+-
+-        MeterValues meterValues;
+-        if (!getMeterValues(meterValues, channelIndex)) {
+-            LOG_WARNING("Failed to get meter values for channel %d. Skipping payload addition", channelIndex);
+-            return;
+-        }
+-
+-        if (!CustomTime::isUnixTimeValid(meterValues.lastUnixTimeMilliseconds)) {
+-            LOG_VERBOSE("Channel %d has invalid Unix time. Skipping payload addition", channelIndex);
+-            return;
+-        }
+-
+-        Mqtt::pushMeter(
+-            PayloadMeter(
+-                channelIndex,
+-                meterValues.lastUnixTimeMilliseconds,
+-                meterValues.activePower,
+-                meterValues.powerFactor
+-            )
+-        );
+-        #endif
+-    }
+-
+     // ADE7953 register writing functions
+     // ==================================
+ 
+diff --git a/source/src/crashmonitor.cpp b/source/src/crashmonitor.cpp
+index 6746cf4..aa85ec3 100644
+--- a/source/src/crashmonitor.cpp
++++ b/source/src/crashmonitor.cpp
+@@ -153,9 +153,6 @@ namespace CrashMonitor
+         }
+ 
+         // Regardless if last crash was due to a reset or crash, send this data if available (maybe previously we didn't have time to send it to the cloud)
+-        #ifdef HAS_SECRETS // MQTT is not available without secrets
+-        if (hasCoreDump()) Mqtt::requestCrashPublish();
+-        #endif
+ 
+         // Increment reset count (always)
+         _resetCount++;
+@@ -302,26 +299,9 @@ namespace CrashMonitor
+             _consecutiveResetCount = 0;
+             _quickRestartCount = 0; // Also clear quick restart counter
+ 
+-            // Try rollback first (if available and not already tried)
+-            if (Update.canRollBack() && !_rollbackTried) {
+-                LOG_WARNING("Attempting firmware rollback...");
+-                if (Update.rollBack()) {
+-                    _rollbackTried = true;
+-                    LOG_INFO("Rollback successful, restarting");
+-                    ESP.restart(); // Immediate restart, bypass safe mode checks
+-                    return;
+-                }
+-                LOG_ERROR("Rollback failed: %s", Update.errorString());
+-            } else if (_rollbackTried) {
+-                LOG_WARNING("Rollback already attempted");
+-            } else {
+-                LOG_WARNING("No rollback partition available");
+-            }
+-
+-            // Last resort: factory reset
+-            LOG_FATAL("Initiating factory reset (last recovery option)");
+-            _safeModeActive = false;
+-            setRestartSystem("Persistent failures - factory reset required", true);
++            // Community build: never roll back the firmware and never wipe the settings on a
++            // boot loop. The counters are already cleared above; just keep running.
++            LOG_FATAL("Community build: NOT rolling back and NOT factory resetting");
+         }
+     }
+ 
+diff --git a/source/src/customlog.cpp b/source/src/customlog.cpp
+index 79ab699..9dd3452 100644
+--- a/source/src/customlog.cpp
++++ b/source/src/customlog.cpp
+@@ -19,7 +19,6 @@ namespace CustomLog
+     static TaskHandle_t _udpTaskHandle = NULL;
+     static bool _udpTaskShouldRun = false;
+ 
+-    static void _callbackMqtt(const LogEntry& entry);
+     static void _callbackUdp(const LogEntry& entry);
+     static int _espLogVprintf(const char* format, va_list args);
+ 
+@@ -124,7 +123,6 @@ namespace CustomLog
+     void callbackMultiple(const LogEntry& entry)
+     {
+         _callbackUdp(entry);
+-        _callbackMqtt(entry);
+     }
+ 
+     static int _espLogVprintf(const char* format, va_list args) {
+@@ -175,13 +173,6 @@ namespace CustomLog
+         return true;
+     }
+ 
+-    static void _callbackMqtt(const LogEntry& entry)
+-    {
+-        #ifdef HAS_SECRETS
+-        Mqtt::pushLog(entry);
+-        #endif
+-    }
+-
+     static void _callbackUdp(const LogEntry& entry)
+     {
+         #ifndef ENV_DEV // Only send UDP logs in development mode to avoid flooding network of production devices
+diff --git a/source/src/customserver.cpp b/source/src/customserver.cpp
+index 2601642..a7945cf 100644
+--- a/source/src/customserver.cpp
++++ b/source/src/customserver.cpp
+@@ -88,11 +88,6 @@ namespace CustomServer
+     static void _serveOtaUploadEndpoint();
+     static void _serveOtaStatusEndpoint();
+     static void _serveOtaRollbackEndpoint();
+-    #ifndef HAS_SECRETS
+-    static bool _fetchGitHubReleaseInfo(JsonDocument &doc);
+-    static int _compareVersions(const char* current, const char* available);
+-    #endif
+-    static void _serveFirmwareStatusEndpoint();
+     static void _handleOtaUploadComplete(AsyncWebServerRequest *request);
+     static void _handleOtaUploadData(AsyncWebServerRequest *request, const String& filename, 
+                                    size_t index, uint8_t *data, size_t len, bool final);
+@@ -947,7 +942,6 @@ namespace CustomServer
+         _serveOtaUploadEndpoint();
+         _serveOtaStatusEndpoint();
+         _serveOtaRollbackEndpoint();
+-        _serveFirmwareStatusEndpoint();
+     }
+ 
+     static void _serveOtaUploadEndpoint()
+@@ -1291,172 +1285,6 @@ namespace CustomServer
+         });
+     }
+ 
+-    #ifndef HAS_SECRETS
+-    static bool _fetchGitHubReleaseInfo(JsonDocument &doc) // Used only if no secrets are compiled
+-    {
+-        // Check internet connectivity before attempting API call
+-        if (!CustomWifi::isFullyConnected(true)) {
+-            LOG_DEBUG("Cannot fetch GitHub release info: no internet connectivity");
+-            return false;
+-        }
+-
+-        // Fetch the lightweight tags list instead of the full releases array.
+-        // The releases endpoint returns a large payload that the TLS stack
+-        // truncates, causing ArduinoJson "IncompleteInput". The tags endpoint
+-        // is tiny (~13 entries) and only carries a "name" per tag. For legacy
+-        // we only ever offer the latest v1.X release, and since there is no
+-        // GitHub endpoint for "latest of a given major" we discover the newest
+-        // v1.x tag here and construct the download/changelog URLs deterministically.
+-        // Trade-off vs the old releases-based code: tags carry no prerelease flag
+-        // and no asset list, so this offers any v1.x X.Y.Z tag and assumes the
+-        // _nosecrets.bin asset exists. Accepted for legacy: all v1.x releases are
+-        // stable and always ship that asset (the v1.x line is frozen).
+-        HTTPClient http;
+-        http.begin(GITHUB_API_TAGS_URL);
+-        http.addHeader("User-Agent", "EnergyMe-Home-ESP32");
+-        http.addHeader("Accept", "application/vnd.github.v3+json");
+-
+-        int httpCode = http.GET();
+-
+-        if (httpCode != HTTP_CODE_OK) {
+-            LOG_WARNING("GitHub API request failed with code: %d", httpCode);
+-            http.end();
+-            return false;
+-        }
+-
+-        String response = http.getString();
+-        http.end();
+-
+-        // Parse as array, keeping only the "name" field of each element to stay
+-        // lean and robust against any extra fields in the tag objects.
+-        SpiRamAllocator allocator;
+-        JsonDocument filter(&allocator);
+-        filter[0]["name"] = true;
+-
+-        JsonDocument listDoc(&allocator);
+-        DeserializationError error = deserializeJson(listDoc, response, DeserializationOption::Filter(filter));
+-        if (error) {
+-            LOG_WARNING("Failed to parse GitHub API response: %s", error.c_str());
+-            return false;
+-        }
+-
+-        if (!listDoc.is<JsonArray>()) {
+-            LOG_WARNING("Unexpected GitHub API response: expected array");
+-            return false;
+-        }
+-
+-        // Parse the current firmware's major version (e.g. "1" -> 1)
+-        int currentMajor = atoi(FIRMWARE_BUILD_VERSION_MAJOR);
+-
+-        // Scan ALL tags and track the highest v1.x semver. Tag ordering from the
+-        // tags endpoint is not guaranteed, so we cannot assume the first match is
+-        // newest. We require a full X.Y.Z parse that consumes the whole string,
+-        // rejecting suffixes like "1.2.3-rc1" or non-semver tags.
+-        int bestMajor = -1, bestMinor = -1, bestPatch = -1;
+-        bool found = false;
+-        for (JsonObject tagObj : listDoc.as<JsonArray>()) {
+-            const char* name = tagObj["name"];
+-            if (!name) continue;
+-            // Strip leading 'v' if present
+-            const char* nameStr = (name[0] == 'v') ? name + 1 : name;
+-            int major = 0, minor = 0, patch = 0;
+-            int consumed = 0;
+-            // Require exact "X.Y.Z" with no suffix (e.g. reject "1.2.3-rc1")
+-            if (sscanf(nameStr, "%d.%d.%d%n", &major, &minor, &patch, &consumed) != 3) continue;
+-            if (nameStr[consumed] != '\0') continue;
+-            if (major != currentMajor) continue;
+-
+-            // Keep the highest version among matches
+-            if (!found ||
+-                major > bestMajor ||
+-                (major == bestMajor && minor > bestMinor) ||
+-                (major == bestMajor && minor == bestMinor && patch > bestPatch)) {
+-                bestMajor = major;
+-                bestMinor = minor;
+-                bestPatch = patch;
+-                found = true;
+-            }
+-        }
+-
+-        if (!found) {
+-            LOG_WARNING("No GitHub tag found matching major version %d", currentMajor);
+-            return false;
+-        }
+-
+-        // Build the normalized "X.Y.Z" version and construct the asset/changelog
+-        // URLs deterministically from the consistent v1.x naming convention.
+-        char normalizedVersion[VERSION_BUFFER_SIZE];
+-        snprintf(normalizedVersion, sizeof(normalizedVersion), "%d.%d.%d", bestMajor, bestMinor, bestPatch);
+-
+-        char updateUrl[FULL_URL_BUFFER_SIZE];
+-        snprintf(updateUrl, sizeof(updateUrl), GITHUB_DOWNLOAD_URL_PATTERN, normalizedVersion, normalizedVersion);
+-
+-        char changelogUrl[URL_BUFFER_SIZE];
+-        snprintf(changelogUrl, sizeof(changelogUrl), GITHUB_CHANGELOG_URL_PATTERN, normalizedVersion);
+-
+-        // Populate the output document. releaseDate is not available from the
+-        // tags endpoint, so it is omitted; the frontend falls back to buildDate.
+-        doc["availableVersion"] = normalizedVersion;
+-        doc["updateUrl"] = updateUrl;
+-        doc["changelogUrl"] = changelogUrl;
+-
+-        // Compare versions to determine if update is available
+-        doc["isLatest"] = _compareVersions(FIRMWARE_BUILD_VERSION, normalizedVersion) >= 0;
+-
+-        LOG_DEBUG("GitHub release info fetched (major=%d): version=%s, isLatest=%s",
+-                  currentMajor, normalizedVersion, doc["isLatest"].as<bool>() ? "true" : "false");
+-
+-        return true;
+-    }
+-
+-    static int _compareVersions(const char* current, const char* available)
+-    {
+-        // Parse version strings (assuming semantic versioning: x.y.z)
+-        int currentMajor = 0, currentMinor = 0, currentPatch = 0;
+-        int availableMajor = 0, availableMinor = 0, availablePatch = 0;
+-        
+-        // Remove 'v' prefix if present
+-        const char* currentStr = (current[0] == 'v') ? current + 1 : current;
+-        const char* availableStr = (available[0] == 'v') ? available + 1 : available;
+-        
+-        sscanf(currentStr, "%d.%d.%d", &currentMajor, &currentMinor, &currentPatch);
+-        sscanf(availableStr, "%d.%d.%d", &availableMajor, &availableMinor, &availablePatch);
+-        
+-        // Compare versions
+-        if (currentMajor != availableMajor) return currentMajor - availableMajor;
+-        if (currentMinor != availableMinor) return currentMinor - availableMinor;
+-        return currentPatch - availablePatch;
+-    }
+-    #endif
+-
+-    static void _serveFirmwareStatusEndpoint()
+-    {
+-        // Get firmware update information
+-        server.on("/api/v1/firmware/update-info", HTTP_GET, [](AsyncWebServerRequest *request)
+-                  {
+-            SpiRamAllocator allocator;
+-            JsonDocument doc(&allocator);
+-            
+-            // Get current firmware info
+-            doc["currentVersion"] = FIRMWARE_BUILD_VERSION;
+-            doc["buildDate"] = FIRMWARE_BUILD_DATE;
+-            doc["buildTime"] = FIRMWARE_BUILD_TIME;
+-            
+-            #ifdef HAS_SECRETS
+-            doc["isLatest"] = true;
+-            #else
+-            // Fetch from GitHub API when no secrets are available
+-            if (!_fetchGitHubReleaseInfo(doc)) {
+-                // If GitHub fetch fails, just return current version info
+-                doc["isLatest"] = true; // Assume latest if we can't check
+-                LOG_WARNING("Failed to fetch GitHub release info, assuming current version is latest");
+-            }
+-            #endif
+-
+-            _sendJsonResponse(request, doc);
+-        });
+-    }
+-
+     // === SYSTEM MANAGEMENT ENDPOINTS ===
+     static void _serveSystemEndpoints()
+     {
+@@ -1535,19 +1363,6 @@ namespace CustomServer
+                 _sendSuccessResponse(request, "Device is not in safe mode");
+             } });
+ 
+-        // Check if secrets exist
+-        server.on("/api/v1/system/secrets", HTTP_GET, [](AsyncWebServerRequest *request)
+-                  {
+-            SpiRamAllocator allocator;
+-            JsonDocument doc(&allocator);
+-
+-            #ifdef HAS_SECRETS // Like this it returns true or false, otherwise it returns 1 or 0
+-            doc["hasSecrets"] = true;
+-            #else
+-            doc["hasSecrets"] = false;
+-            #endif
+-            _sendJsonResponse(request, doc); });
+-
+         // Get system time
+         server.on("/api/v1/system/time", HTTP_GET, [](AsyncWebServerRequest *request)
+                   {
+@@ -2449,52 +2264,6 @@ namespace CustomServer
+             LOG_DEBUG("Waveform data retrieved via API");
+             _sendJsonResponse(request, doc);
+         });
+-
+-        // Get cloud services status
+-        server.on("/api/v1/mqtt/cloud-services", HTTP_GET, [](AsyncWebServerRequest *request)
+-                  {
+-            SpiRamAllocator allocator;
+-            JsonDocument doc(&allocator);
+-            
+-            #ifdef HAS_SECRETS
+-            doc["enabled"] = Mqtt::isCloudServicesEnabled();
+-            #else
+-            doc["enabled"] = false; // If no secrets, cloud services are not enabled
+-            #endif
+-
+-            _sendJsonResponse(request, doc);
+-        });
+-
+-        // Set cloud services status
+-        static AsyncCallbackJsonWebHandler *setCloudServicesHandler = new AsyncCallbackJsonWebHandler(
+-            "/api/v1/mqtt/cloud-services",
+-            [](AsyncWebServerRequest *request, JsonVariant &json)
+-            {
+-                #ifdef HAS_SECRETS
+-                if (!_validateRequest(request, "PUT", HTTP_MAX_CONTENT_LENGTH_MQTT_CLOUD_SERVICES)) return;
+-                
+-                SpiRamAllocator allocator;
+-                JsonDocument doc(&allocator);
+-                doc.set(json);
+-                
+-                // Validate JSON structure
+-                if (!doc.is<JsonObject>() || !doc["enabled"].is<bool>())
+-                {
+-                    _sendErrorResponse(request, HTTP_CODE_BAD_REQUEST, "Invalid JSON structure. Expected: {\"enabled\": true/false}");
+-                    return;
+-                }
+-                
+-                bool enabled = doc["enabled"];
+-                Mqtt::setCloudServicesEnabled(enabled);
+-                
+-                LOG_INFO("Cloud services %s via API", enabled ? "enabled" : "disabled");
+-                _sendSuccessResponse(request, enabled ? "Cloud services enabled successfully" : "Cloud services disabled successfully");
+-                #else
+-                _sendErrorResponse(request, HTTP_CODE_FORBIDDEN, "Cloud services are not available without secrets");
+-                return;
+-                #endif
+-            });
+-        server.addHandler(setCloudServicesHandler);
+     }
+ 
+     // === INFLUXDB ENDPOINTS ===
+diff --git a/source/src/customtime.cpp b/source/src/customtime.cpp
+index 1991919..ef275b3 100644
+--- a/source/src/customtime.cpp
++++ b/source/src/customtime.cpp
+@@ -10,10 +10,11 @@ namespace CustomTime {
+ 
+     static bool _getTime();
+     static void _checkAndSyncTime();
++    static void _configureLocalNtp();
+ 
+     bool begin() {
+         // Initial sync attempt
+-        configTime(0, 0, NTP_SERVER_1, NTP_SERVER_2, NTP_SERVER_3);
++        _configureLocalNtp();
+         _lastSyncAttempt = millis64();
+         _isTimeSynched = _getTime();
+ 
+@@ -242,6 +243,19 @@ namespace CustomTime {
+         return true;
+     }
+ 
++    // Community build: NTP only from the local network (default gateway and the DHCP-provided DNS
++    // server, often the same router or a home server) - no public servers, the device runs without
++    // internet. Without an answer the clock can still be set manually from the web UI.
++    static void _configureLocalNtp() {
++        char gateway[IP_ADDRESS_BUFFER_SIZE];
++        char dns[IP_ADDRESS_BUFFER_SIZE];
++        snprintf(gateway, sizeof(gateway), "%s", WiFi.gatewayIP().toString().c_str());
++        IPAddress dnsIp = WiFi.dnsIP(0);
++        if (dnsIp == IPAddress(0, 0, 0, 0)) dnsIp = WiFi.gatewayIP();
++        snprintf(dns, sizeof(dns), "%s", dnsIp.toString().c_str());
++        configTime(0, 0, gateway, dns, dns);
++    }
++
+     static void _checkAndSyncTime() {
+         uint64_t currentTime = millis64();
+ 
+@@ -250,14 +264,14 @@ namespace CustomTime {
+         bool needToRetry = !_isTimeSynched && (currentTime - _lastSyncAttempt >= (uint64_t)TIME_SYNC_RETRY_IF_NOT_SYNCHED);
+ 
+         if (isTimeToSync || needToRetry) {
+-            if (!CustomWifi::isFullyConnected(true)) {
++            if (!CustomWifi::isFullyConnected()) {
+                 LOG_DEBUG("Skipping time sync - WiFi not connected");
+                 return;
+             }
+             _lastSyncAttempt = currentTime;
+             
+             // Re-configure time to trigger a new sync
+-            configTime(0, 0, NTP_SERVER_1, NTP_SERVER_2, NTP_SERVER_3);
++            _configureLocalNtp();
+             
+             // Check if sync was successful
+             bool previousSyncState = _isTimeSynched;
+diff --git a/source/src/customwifi.cpp b/source/src/customwifi.cpp
+index b8abb9b..7b11e12 100644
+--- a/source/src/customwifi.cpp
++++ b/source/src/customwifi.cpp
+@@ -55,11 +55,8 @@ namespace CustomWifi
+   static void _cleanup();
+   static void _startWifiTask();
+   static void _stopWifiTask();
+-  static bool _testConnectivity();
+   static void _forceReconnectInternal();
+   static bool _isPowerReset();
+-  static void _sendOpenSourceTelemetry();
+-  static bool _telemetrySent = false; // Ensures telemetry is sent only once per boot
+ 
+   // Network configuration helpers
+   static void _loadConfiguration();
+@@ -128,7 +125,7 @@ namespace CustomWifi
+     }
+   }
+ 
+-  bool isFullyConnected(bool requireInternet) // NOTE: as this can be quite "heavy", use it only where actually needed 
++  bool isFullyConnected()
+   {
+     // Check if WiFi is connected and has an IP address (it can happen that WiFi is connected but no IP assigned)
+     if (!WiFi.isConnected() || WiFi.localIP() == IPAddress(0, 0, 0, 0)) return false;
+@@ -137,15 +134,9 @@ namespace CustomWifi
+     // This prevents DNS/UDP crashes when services try to connect too quickly
+     if (_lastWifiConnectedMillis > 0 && (millis64() - _lastWifiConnectedMillis) < WIFI_LWIP_STABILIZATION_DELAY) return false;
+ 
+-    if (requireInternet) return _testConnectivity();
+     return true;
+   }
+ 
+-  bool testConnectivity()
+-  {
+-    return _testConnectivity();
+-  }
+-
+   void forceReconnect()
+   {
+     if (_wifiTaskHandle != NULL) {
+@@ -509,8 +500,6 @@ namespace CustomWifi
+     // Static-IP health (boot-fail backstop clear + DHCP auto-recovery) is serviced from the periodic
+     // check in the task loop, not here: it must run past the early crash window and after the restart
+     // gate's minimum uptime, and we never reconfigure the live netif (that races lwIP).
+-
+-    _sendOpenSourceTelemetry(); // Non-blocking short POST (guarded by compile-time flag)
+   }
+ 
+   static void _wifiConnectionTask(void *parameter)
+@@ -542,6 +531,11 @@ namespace CustomWifi
+       snprintf(_lastAttemptedSSID, sizeof(_lastAttemptedSSID), "%s", savedSSID.c_str());
+     }
+ 
++    // Always join the strongest access point of the SSID (the default picks the first one found),
++    // scanning all channels even if that takes longer.
++    WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
++    WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
++
+     // Register early event handler to capture disconnect reason during initial connection
+     // This must be BEFORE autoConnect so we can capture why connection fails
+     WiFi.onEvent(_onWiFiEventWithInfo);
+@@ -551,13 +545,17 @@ namespace CustomWifi
+ 
+     // If we don't manage to connect with WiFi Manager and the credentials are not provided, we might as well just restart.
+     // In the future, we could allow for full-offline functionality, but for now, we keep it simple.
+-    if (!wifiManager->autoConnect(hostname)) {
+-      LOG_WARNING("WiFi connection failed, exiting wifi task");
++    // Community build: no WiFi in range (router still booting, weak signal) must not restart the
++    // device. Keep scanning and retrying (the config portal stays reachable in between).
++    while (_taskShouldRun && !wifiManager->autoConnect(hostname)) {
++      LOG_WARNING("WiFi connection failed, retrying in %d s", WIFI_INITIAL_RETRY_DELAY_SECONDS);
+       Led::blinkRedFast(Led::PRIO_URGENT);
+-      _taskShouldRun = false;
+-      setRestartSystem("Restart after WiFi connection failure");
++      vTaskDelay(pdMS_TO_TICKS(WIFI_INITIAL_RETRY_DELAY_SECONDS * 1000));
++      Led::pulseBlue(Led::PRIO_MEDIUM);
++    }
++    if (!_taskShouldRun) {
+       _cleanup();
+-      delete wifiManager; // Clean up before exit
++      delete wifiManager;
+       _wifiTaskHandle = NULL;
+       vTaskDelete(NULL);
+       return;
+@@ -704,16 +702,10 @@ namespace CustomWifi
+         {
+           if (isFullyConnected())
+           {
+-            // Test internet connectivity but don't force reconnection if it fails
+-            // WiFi is connected to local network - internet may simply be unavailable
+-            // This allows the device to operate in local-only mode (static IP, isolated networks)
+-            bool internetReachable = _testConnectivity();
+-            if (!internetReachable) {
+-              LOG_DEBUG("Internet connectivity unavailable - device operating in local-only mode");
+-            }
+-
+-            // Manage the static-IP safety nets (backstop clear + DHCP auto-recovery)
+-            _serviceStaticIpHealth(internetReachable);
++            // Community build: the device is local-only, there is no internet probe. The
++            // static-IP safety nets (backstop clear) are serviced with "reachable" so the
++            // DHCP auto-recovery never fires because of a missing internet connection.
++            _serviceStaticIpHealth(true);
+ 
+             // Reset failure counter on sustained connection
+             if (_reconnectAttempts > 0 && millis64() - _lastReconnectAttempt > WIFI_STABLE_CONNECTION_DURATION)
+@@ -867,61 +859,6 @@ namespace CustomWifi
+     LOG_DEBUG("WiFi cleanup completed");
+   }
+ 
+-  static bool _testConnectivity()
+-  {
+-    // Check basic WiFi connectivity (without internet test to avoid recursion)
+-    if (!WiFi.isConnected() || WiFi.localIP() == IPAddress(0, 0, 0, 0)) {
+-      LOG_WARNING("Connectivity test failed early: WiFi not connected");
+-      return false;
+-    }
+-
+-    // Check if we have a valid gateway IP
+-    IPAddress gateway = WiFi.gatewayIP();
+-    if (gateway == IPAddress(0, 0, 0, 0)) {
+-      LOG_WARNING("Connectivity test failed: no gateway IP available");
+-      statistics.wifiConnectionError++;
+-      return false;
+-    }
+-
+-    // Check if we have valid DNS servers
+-    // This should be true even before DNS resolution
+-    IPAddress dns1 = WiFi.dnsIP(0);
+-    IPAddress dns2 = WiFi.dnsIP(1);
+-    if (dns1 == IPAddress(0, 0, 0, 0) && dns2 == IPAddress(0, 0, 0, 0)) {
+-      LOG_WARNING("Connectivity test failed: no DNS servers available");
+-      statistics.wifiConnectionError++;
+-      return false;
+-    }
+-
+-    // Simple TCP connect to Google Public DNS (8.8.8.8:53) - lightweight internet connectivity test
+-    // Uses IP address to avoid DNS lookup, port 53 is rarely blocked by firewalls
+-    WiFiClient client;
+-    client.setTimeout(CONNECTIVITY_TEST_TIMEOUT_MS);
+-    
+-    if (!client.connect(CONNECTIVITY_TEST_IP, CONNECTIVITY_TEST_PORT)) {
+-      // Here we only log a debug since the internet connectivity is not a must-have
+-      // While before we used LOG_WARNING since the issue is WiFi related (critical)
+-      LOG_DEBUG("Connectivity test failed: cannot reach %s:%d (no internet)", 
+-                  CONNECTIVITY_TEST_IP, CONNECTIVITY_TEST_PORT);
+-      return false;
+-    }
+-    
+-    // Connection successful - internet is reachable
+-    client.stop();
+-    
+-    // Use char buffers to avoid dynamic string allocation in logs and potential crashes
+-    char gatewayStr[IP_ADDRESS_BUFFER_SIZE];
+-    snprintf(gatewayStr, sizeof(gatewayStr), "%d.%d.%d.%d", gateway[0], gateway[1], gateway[2], gateway[3]);
+-    char dns1Str[IP_ADDRESS_BUFFER_SIZE];
+-    snprintf(dns1Str, sizeof(dns1Str), "%d.%d.%d.%d", dns1[0], dns1[1], dns1[2], dns1[3]);
+-    LOG_DEBUG("Connectivity test passed - Gateway: %s, DNS: %s, Internet: %s:%d reachable", 
+-              gatewayStr,
+-              dns1Str,
+-              CONNECTIVITY_TEST_IP,
+-              CONNECTIVITY_TEST_PORT);
+-    return true;
+-  }
+-
+   static void _forceReconnectInternal()
+   {
+     LOG_WARNING("Performing forced WiFi reconnection...");
+@@ -949,88 +886,6 @@ namespace CustomWifi
+     return resetReason == ESP_RST_POWERON || resetReason == ESP_RST_BROWNOUT;
+   }
+ 
+-  static void _sendOpenSourceTelemetry()
+-  {
+-#ifdef ENABLE_OPEN_SOURCE_TELEMETRY
+-    if (_telemetrySent) return;
+-
+-    // Basic preconditions: WiFi connected with IP
+-    if (!isFullyConnected(true)) {
+-      LOG_DEBUG("Skipping telemetry - WiFi not fully connected");
+-      return;
+-    }
+-
+-    // Prepare JSON payload using PSRAM allocator
+-    SpiRamAllocator allocator;
+-    JsonDocument doc(&allocator);
+-
+-    // Hash the device identifier (privacy: avoid sending raw ID)
+-    unsigned char hash[32];
+-    mbedtls_sha256_context sha;
+-    mbedtls_sha256_init(&sha);
+-    mbedtls_sha256_starts(&sha, 0);
+-    mbedtls_sha256_update(&sha, reinterpret_cast<const unsigned char*>(DEVICE_ID), strlen((const char*)DEVICE_ID));
+-    mbedtls_sha256_finish(&sha, hash);
+-    mbedtls_sha256_free(&sha);
+-    
+-    char hashedDeviceId[65]; // 64 hex chars + null
+-    for (int i = 0; i < 32; i++) snprintf(&hashedDeviceId[i * 2], 3, "%02x", hash[i]);
+-    
+-    doc["hashed_device_id"] = hashedDeviceId; // Replace plain ID with hashed value
+-    doc["firmware_version"] = FIRMWARE_BUILD_VERSION;
+-    doc["sketch_md5"] = ESP.getSketchMD5();
+-
+-    char jsonBuffer[TELEMETRY_JSON_BUFFER_SIZE];
+-    size_t jsonSize = serializeJson(doc, jsonBuffer, sizeof(jsonBuffer));
+-    if (jsonSize == 0 || jsonSize >= sizeof(jsonBuffer)) {
+-      LOG_WARNING("Telemetry JSON invalid or too large"); 
+-      return; 
+-    }
+-
+-    WiFiClientSecure client;
+-    client.setTimeout(TELEMETRY_TIMEOUT_MS);
+-    client.setCACert(AWS_IOT_CORE_CA_CERT); // Use Amazon Root CA 1 for secure connection
+-
+-    if (!client.connect(TELEMETRY_URL, TELEMETRY_PORT)) {
+-      LOG_WARNING("Telemetry connection failed");
+-      return;
+-    }
+-
+-    // Build HTTP request headers
+-    char header[TELEMETRY_JSON_BUFFER_SIZE];
+-    int headerLen = snprintf(header, sizeof(header),
+-                             "POST %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: EnergyMe-Home/%s\r\nContent-Type: application/json\r\nContent-Length: %u\r\nConnection: close\r\n\r\n",
+-                             TELEMETRY_PATH,
+-                             TELEMETRY_URL,
+-                             FIRMWARE_BUILD_VERSION,
+-                             (unsigned)jsonSize);
+-    if (headerLen <= 0 || headerLen >= (int)sizeof(header)) {
+-      client.stop(); 
+-      LOG_WARNING("Telemetry header build failed"); 
+-      return; 
+-    }
+-
+-    // Send request
+-    client.write(reinterpret_cast<const uint8_t*>(header), headerLen);
+-    client.write(reinterpret_cast<const uint8_t*>(jsonBuffer), jsonSize);
+-
+-    // Lightweight response handling (discard data, avoid dynamic allocations)
+-    // While we could avoid this, it is safer to ensure the server closes the connection properly
+-    uint64_t start = millis64();
+-    while (client.connected() && (millis64() - start) < TELEMETRY_TIMEOUT_MS)
+-    {
+-      while (client.available()) client.read();
+-      delay(10);
+-    }
+-    client.stop();
+-
+-    _telemetrySent = true; // Set to true regardless of success to avoid repeated attempts. This info is not critical.
+-    LOG_INFO("Open source telemetry sent");
+-#else
+-    LOG_DEBUG("Open source telemetry disabled (compile-time)");
+-#endif
+-  }
+-
+   static void _startWifiTask()
+   {
+     if (_wifiTaskHandle) { LOG_DEBUG("WiFi task is already running"); return; }
+diff --git a/source/src/main.cpp b/source/src/main.cpp
+index 260ba7c..447bbbd 100644
+--- a/source/src/main.cpp
++++ b/source/src/main.cpp
+@@ -19,7 +19,6 @@
+ #include "customserver.h"
+ #include "led.h"
+ #include "modbustcp.h"
+-#include "mqtt.h"
+ #include "custommqtt.h"
+ #include "influxdbclient.h"
+ #include "multiplexer.h"
+@@ -157,12 +156,6 @@ void setup()
+   ModbusTcp::begin();
+   LOG_INFO("Modbus TCP setup done");
+ 
+-  #ifdef HAS_SECRETS
+-  LOG_DEBUG("Setting up MQTT client...");
+-  Mqtt::begin();
+-  LOG_INFO("MQTT client setup done");
+-  #endif
+-
+   LOG_DEBUG("Setting up Custom MQTT client...");
+   CustomMqtt::begin();
+   LOG_INFO("Custom MQTT client setup done");
+diff --git a/source/src/mqtt.cpp b/source/src/mqtt.cpp
+deleted file mode 100644
+index b768246..0000000
+--- a/source/src/mqtt.cpp
++++ /dev/null
+@@ -1,2507 +0,0 @@
+-// SPDX-License-Identifier: GPL-3.0-or-later
+-// Copyright (C) 2025 Jibril Sharafi
+-
+-#ifdef HAS_SECRETS
+-#include "mqtt.h"
+-
+-namespace Mqtt
+-{
+-    // Static variables
+-    // ================
+-    // ================
+-    
+-    // MQTT client objects
+-    static WiFiClientSecure _net;
+-    static PubSubClient _clientMqtt(_net);
+-    static PublishMqtt _publishMqtt;
+-
+-    // FreeRTOS queues
+-    static QueueHandle_t _logQueue = nullptr;
+-    static QueueHandle_t _meterQueue = nullptr;
+-
+-    // Static queue structures and storage for PSRAM
+-    static StaticQueue_t _logQueueStruct;
+-    static StaticQueue_t _meterQueueStruct;
+-    static uint8_t* _logQueueStorage = nullptr;
+-    static uint8_t* _meterQueueStorage = nullptr;
+-
+-    // MQTT State Machine
+-    enum class MqttState {
+-        IDLE,
+-        CLAIMING_CERTIFICATES,
+-        SETTING_UP_CERTIFICATES,
+-        CONNECTING,
+-        CONNECTED
+-    };
+-    
+-    // State variables
+-    static MqttState _currentState = MqttState::IDLE;
+-    static uint32_t _mqttConnectionAttempt = 0;
+-    static uint64_t _nextMqttConnectionAttemptMillis = 0;
+-
+-    // Last publish timestamps
+-    static uint64_t _lastMillisMeterPublished = 0;
+-    static uint64_t _lastMillisSystemDynamicPublished = 0;
+-    static uint64_t _lastMillisStatisticsPublished = 0;
+-
+-    // Configuration
+-    static bool _cloudServicesEnabled = DEFAULT_CLOUD_SERVICES_ENABLED;
+-    static bool _sendPowerDataEnabled = DEFAULT_SEND_POWER_DATA_ENABLED;
+-    static uint8_t _mqttLogLevelInt = DEFAULT_MQTT_LOG_LEVEL_INT;
+-    static LogLevel _mqttMinLogLevel = LogLevel::INFO;
+-
+-    // Certificates storage (decrypted) - allocated in PSRAM
+-    static char *_awsIotCoreCert = nullptr;
+-    static char *_awsIotCorePrivateKey = nullptr;
+-    
+-    // Topic buffers
+-    static char _mqttTopicMeter[MQTT_TOPIC_BUFFER_SIZE];
+-    static char _mqttTopicSystemStatic[MQTT_TOPIC_BUFFER_SIZE];
+-    static char _mqttTopicSystemDynamic[MQTT_TOPIC_BUFFER_SIZE];
+-    static char _mqttTopicChannel[MQTT_TOPIC_BUFFER_SIZE];
+-    static char _mqttTopicStatistics[MQTT_TOPIC_BUFFER_SIZE];
+-    static char _mqttTopicCrash[MQTT_TOPIC_BUFFER_SIZE];
+-    static char _mqttTopicLog[MQTT_TOPIC_BUFFER_SIZE];
+-    static char _mqttTopicProvisioningRequest[MQTT_TOPIC_BUFFER_SIZE];
+-
+-    // Task variables
+-    static TaskHandle_t _taskHandle = nullptr;
+-    static bool _lastLoopToPublishData = false;
+-    static bool _taskShouldRun = false;
+-
+-    // AWS IoT Jobs OTA task (global to ensure they work and do not get dereferenced)
+-    static char *_otaCurrentUrl = nullptr;  // URL_BUFFER_SIZE - allocated in PSRAM
+-    static char _otaCurrentJobId[NAME_BUFFER_SIZE];
+-    static TaskHandle_t _otaTaskHandle = nullptr;
+-    static TaskHandle_t _otaValidationTaskHandle = nullptr;
+-
+-    // Thread safety
+-    static SemaphoreHandle_t _configMutex = nullptr;
+-
+-    // Private function declarations
+-    // =============================
+-    // =============================
+-
+-    // Queue initialization
+-    static bool _initializeLogQueue();
+-    static bool _initializeMeterQueue();
+-    
+-    // Configuration management
+-    static void _loadConfigFromPreferences();
+-    static void _saveConfigToPreferences();
+-    
+-    static void _setSendPowerDataEnabled(bool enabled);
+-    static void _setMqttLogLevel(const char* logLevel);
+-    static void _updateMqttMinLogLevel();
+-
+-    static void _saveCloudServicesEnabledToPreferences(bool enabled);
+-    static void _saveSendPowerDataEnabledToPreferences(bool enabled);
+-    static void _saveMqttLogLevelToPreferences(uint8_t logLevel);
+-        
+-    // Task management
+-    static void _startTask();
+-    static void _stopTask();
+-    static void _mqttTask(void *parameter);
+-
+-    // Topic management
+-    static void _constructMqttTopicReservedThings(const char* finalTopic, char* topicBuffer, size_t topicBufferSize);
+-    static void _constructMqttTopicWithRule(const char* ruleName, const char* finalTopic, char* topicBuffer, size_t topicBufferSize);
+-    static void _constructMqttTopic(const char* finalTopic, char* topicBuffer, size_t topicBufferSize);
+-    static void _setupTopics();
+-
+-    // Publish topics
+-    static void _setTopicMeter();
+-    static void _setTopicSystemStatic();
+-    static void _setTopicSystemDynamic();
+-    static void _setTopicChannel();
+-    static void _setTopicStatistics();
+-    static void _setTopicCrash();
+-    static void _setTopicLog();
+-    static void _setTopicProvisioningRequest();
+-
+-    // Subscription management
+-    static void _subscribeToTopics();
+-    static bool _subscribeToTopic(const char* topicSuffix);
+-    static void _subscribeCommand();
+-    static void _subscribeProvisioningResponse();
+-    static void _subscribeAwsIotJobs();
+-    
+-    // Subscription callback handler
+-    static void _subscribeCallback(const char* topic, byte *payload, uint32_t length);
+-    static void _handleCommandMessage(const char* message);
+-    static void _handleAwsIotJobMessage(const char* message, const char* topic);
+-    static void _handleRestartMessage();
+-    static void _handleProvisioningResponseMessage(const char* message);
+-    static void _handleEraseCertificatesMessage();
+-    static void _handleSetSendPowerDataMessage(JsonDocument &dataDoc);
+-    static void _handleSetMqttLogLevelMessage(JsonDocument &dataDoc);
+-    
+-    // AWS IoT Jobs OTA functions
+-    static bool _validateAwsIotJobMessage(const char* message, const char* topic);
+-    static void _handleJobListResponse(JsonDocument &doc);
+-    static void _handleSingleJobExecution(JsonDocument &doc);
+-    static void _publishOtaJobDetail(const char* jobId);
+-    static void _otaTask(void* parameter);
+-    static esp_err_t _otaHttpEventHandler(esp_http_client_event_t *event);
+-    static bool _performOtaUpdate();
+-    
+-    // OTA validation functions
+-    static void _clearOtaPendingState();
+-    static void _otaValidationTask(void* parameter);
+-    static void _checkPendingOtaValidation();
+-    static void _publishOtaStatus(const char* jobId, const char* status, const char* reason);
+-
+-    // Publishing functions
+-    static void _publishMeter();
+-    static void _publishSystemStatic();
+-    static void _publishSystemDynamic();
+-    static void _publishChannel();
+-    static void _publishStatistics();
+-    static void _publishCrash();
+-    static void _publishLog(const LogEntry& entry);
+-    static bool _publishProvisioningRequest();
+-    static void _publishOtaJobsRequest();
+-    
+-    static void _checkPublishMqtt();
+-    static void _checkIfPublishMeterNeeded();
+-    static void _checkIfPublishSystemDynamicNeeded();
+-    static void _checkIfPublishStatisticsNeeded();
+-
+-    // MQTT operations
+-    static bool _setCertificatesFromPreferences();
+-    static bool _setupMqttWithDeviceCertificates();
+-    static bool _connectMqtt();
+-    static bool _claimProcess();
+-    static bool _publishJsonStreaming(JsonDocument &jsonDocument, const char* topic, bool retain = false);
+-
+-    // Queue processing and streaming
+-    static void _processLogQueue();
+-    static bool _publishMeterStreaming();
+-    static bool _publishMeterJson();
+-    static bool _publishCrashJson();
+-    static bool _publishOtaJobsRequestJson();
+-    
+-    // Certificate management
+-    static void _readEncryptedPreferences(const char* preference_key, const char* preshared_encryption_key, char* decryptedData, size_t decryptedDataSize);
+-    static bool _isDeviceCertificatesPresent();
+-    static void _clearCertificates();
+-    static void _decryptData(const char* encryptedDataBase64, const char* presharedKey, char* decryptedData, size_t decryptedDataSize);
+-    static void _deriveKey_SHA256(const char* presharedKey, const char* deviceId, uint8_t outKey32[32]);
+-    static bool _validateCertificateFormat(const char* cert, const char* certType);
+-
+-    // State machine management
+-    static void _setState(MqttState newState);
+-    static void _handleIdleState();
+-    static void _handleClaimingState();
+-    static void _handleSettingUpCertificatesState();
+-    static void _handleConnectingState();
+-    static void _handleConnectedState();
+-
+-    // Utilities
+-    static const char* _getMqttStateReason(int32_t state);
+-    static const char* _getMqttStateMachineName(MqttState state);
+-    static void _sha256ToHex(const uint8_t sha256[32], char hexOut[65]);
+-    bool extractHost(const char* url, char* buffer, size_t bufferSize);
+-
+-    // Public API functions
+-    // ====================
+-    // ====================
+-
+-    void begin()
+-    {
+-        LOG_DEBUG("Setting up MQTT client...");
+-
+-        if (!createMutexIfNeeded(&_configMutex)) {
+-            LOG_ERROR("Failed to create configuration mutex");
+-            return;
+-        }
+-
+-        // Static and permanent config
+-        _clientMqtt.setBufferSize(MQTT_BUFFER_SIZE);
+-        _clientMqtt.setKeepAlive(MQTT_OVERRIDE_KEEPALIVE);
+-        _clientMqtt.setServer(AWS_IOT_CORE_ENDPOINT, AWS_IOT_CORE_PORT);
+-        _clientMqtt.setCallback(_subscribeCallback);
+-
+-        _setupTopics();
+-        _loadConfigFromPreferences();
+-        _initializeLogQueue();
+-        _initializeMeterQueue();
+-        
+-        // Initialize OTA buffers before checking pending validation
+-        if (_otaCurrentUrl == nullptr) {
+-            _otaCurrentUrl = (char*)ps_malloc(OTA_PRESIGNED_URL_BUFFER_SIZE);
+-            if (_otaCurrentUrl == nullptr) {
+-                LOG_ERROR("Failed to allocate OTA URL buffer in PSRAM");
+-            } else {
+-                memset(_otaCurrentUrl, 0, OTA_PRESIGNED_URL_BUFFER_SIZE);
+-            }
+-        }
+-        
+-        memset(_otaCurrentJobId, 0, sizeof(_otaCurrentJobId));
+-        
+-        // Check if we just rebooted after an OTA update (must be AFTER memset to allow job ID loading)
+-        _checkPendingOtaValidation();
+-
+-        // Allocate certificate buffers in PSRAM
+-        if (_awsIotCoreCert == nullptr) {
+-            _awsIotCoreCert = (char*)ps_malloc(CERTIFICATE_BUFFER_SIZE);
+-            if (_awsIotCoreCert == nullptr) {
+-                LOG_ERROR("Failed to allocate certificate buffer in PSRAM");
+-            } else {
+-                memset(_awsIotCoreCert, 0, CERTIFICATE_BUFFER_SIZE);
+-            }
+-        }
+-        
+-        if (_awsIotCorePrivateKey == nullptr) {
+-            _awsIotCorePrivateKey = (char*)ps_malloc(CERTIFICATE_BUFFER_SIZE);
+-            if (_awsIotCorePrivateKey == nullptr) {
+-                LOG_ERROR("Failed to allocate private key buffer in PSRAM");
+-            } else {
+-                memset(_awsIotCorePrivateKey, 0, CERTIFICATE_BUFFER_SIZE);
+-            }
+-        }
+-
+-        if (_cloudServicesEnabled) _startTask();
+-        else LOG_DEBUG("Cloud services are disabled, MQTT task will not start");
+-        
+-        LOG_DEBUG("MQTT client setup complete");
+-    }
+-
+-    void stop()
+-    {
+-        LOG_DEBUG("Stopping MQTT client...");
+-        _stopTask();
+-        
+-        _logQueue = nullptr;
+-        _meterQueue = nullptr;
+-        
+-        if (_logQueueStorage != nullptr) {
+-            free(_logQueueStorage);
+-            _logQueueStorage = nullptr;
+-            LOG_DEBUG("MQTT log queue PSRAM freed");
+-        }
+-        
+-        if (_meterQueueStorage != nullptr) {
+-            free(_meterQueueStorage);
+-            _meterQueueStorage = nullptr;
+-            LOG_DEBUG("MQTT meter queue PSRAM freed");
+-        }
+-
+-        deleteMutex(&_configMutex);
+-
+-        // Zeroize and free certificate buffers
+-        if (_awsIotCoreCert != nullptr) {
+-            memset(_awsIotCoreCert, 0, CERTIFICATE_BUFFER_SIZE);
+-            free(_awsIotCoreCert);
+-            _awsIotCoreCert = nullptr;
+-        }
+-        
+-        if (_awsIotCorePrivateKey != nullptr) {
+-            memset(_awsIotCorePrivateKey, 0, CERTIFICATE_BUFFER_SIZE);
+-            free(_awsIotCorePrivateKey);
+-            _awsIotCorePrivateKey = nullptr;
+-        }
+-        
+-        // Free OTA URL buffer
+-        if (_otaCurrentUrl != nullptr) {
+-            memset(_otaCurrentUrl, 0, OTA_PRESIGNED_URL_BUFFER_SIZE);
+-            free(_otaCurrentUrl);
+-            _otaCurrentUrl = nullptr;
+-        }
+-        
+-        LOG_INFO("MQTT client stopped");
+-    }
+-
+-    // Cloud services methods
+-    // ======================
+-
+-    void setCloudServicesEnabled(bool enabled)
+-    {
+-        if (_configMutex == nullptr) begin();
+-        if (!acquireMutex(&_configMutex, CONFIG_MUTEX_TIMEOUT_MS)) {
+-            LOG_ERROR("Failed to acquire configuration mutex for setCloudServicesEnabled");
+-            return;
+-        }
+-
+-        if (_cloudServicesEnabled == enabled) {
+-            LOG_DEBUG("Cloud services already set to %s, skipping", enabled ? "enabled" : "disabled");
+-            releaseMutex(&_configMutex);
+-            return;
+-        }
+-
+-        LOG_DEBUG("Setting cloud services to %s...", enabled ? "enabled" : "disabled");
+-        
+-        _stopTask();
+-
+-        _cloudServicesEnabled = enabled;
+-        _saveCloudServicesEnabledToPreferences(enabled);
+-
+-        if (_cloudServicesEnabled) _startTask();
+-        
+-        releaseMutex(&_configMutex);
+-
+-        LOG_INFO("Cloud services %s", enabled ? "enabled" : "disabled");
+-    }
+-
+-    bool isCloudServicesEnabled() { return _cloudServicesEnabled; }
+-
+-    // Public methods for requesting MQTT publications
+-    // ===============================================
+-
+-    void requestChannelPublish() {_publishMqtt.channel = true; }
+-    void requestCrashPublish() {_publishMqtt.crash = true; }
+-
+-    // Public methods for pushing data to queues
+-    // =========================================
+-
+-    void pushLog(const LogEntry& entry)
+-    {
+-        if (!_initializeLogQueue()) return;
+-
+-        // Fast log level filtering using precomputed minimum level
+-        if (entry.level < _mqttMinLogLevel) {
+-            return;
+-        }
+-        
+-        // Filter out logs from MQTT publishing functions to prevent infinite loops
+-        if (strstr(entry.function, "_publishLog") != nullptr ||
+-            strstr(entry.function, "_publishJsonStreaming") != nullptr
+-        ) {
+-            return; // Skip logs from MQTT publishing functions
+-        }
+-        
+-        xQueueSend(_logQueue, &entry, pdMS_TO_TICKS(QUEUE_WAIT_TIMEOUT));
+-    }
+-
+-    void pushMeter(const PayloadMeter& payload)
+-    {
+-        if (!_initializeMeterQueue()) return;
+-        if (_sendPowerDataEnabled) xQueueSend(_meterQueue, &payload, pdMS_TO_TICKS(QUEUE_WAIT_TIMEOUT)); // Only add to queue if we chose to send power data
+-    }
+-
+-    TaskInfo getMqttTaskInfo()
+-    {
+-        return getTaskInfoSafely(_taskHandle, MQTT_TASK_STACK_SIZE);
+-    }
+-
+-    TaskInfo getMqttOtaTaskInfo()
+-    {
+-        return getTaskInfoSafely(_otaTaskHandle, OTA_TASK_STACK_SIZE);
+-    }
+-
+-    // Private functions
+-    // =================
+-    // =================
+-
+-
+-    // MQTT log queue management
+-    // =========================
+-
+-    bool _initializeLogQueue() // Cannot use logger here to avoid recursion
+-    {
+-        static bool isInitializing = false; // Guard against re-entry during initialization
+-        
+-        if (_logQueueStorage != nullptr) return true;
+-        
+-        // Prevent recursion if ESP-IDF logs during preferences access
+-        if (isInitializing) {
+-            Serial.printf("[WARNING] Re-entry detected in _initializeLogQueue, skipping to prevent recursion\n");
+-            return false;
+-        }
+-        
+-        isInitializing = true;
+-
+-        // Load MQTT log level from preferences before initializing queue
+-        // Using read-only mode to minimize risk of triggering internal ESP-IDF logs
+-        Preferences prefs;
+-        if (prefs.begin(PREFERENCES_NAMESPACE_MQTT, true)) {
+-            _mqttLogLevelInt = prefs.getUChar(MQTT_PREFERENCES_MQTT_LOG_LEVEL_KEY, DEFAULT_MQTT_LOG_LEVEL_INT);
+-            prefs.end();
+-            _updateMqttMinLogLevel(); // Convert integer to LogLevel enum
+-            Serial.printf("[DEBUG] MQTT log level loaded from preferences: %u\n", _mqttLogLevelInt);
+-        } else {
+-            // Failed to open preferences, use default
+-            Serial.printf("[WARNING] Failed to load MQTT log level from preferences, using default: %u\n", DEFAULT_MQTT_LOG_LEVEL_INT);
+-            _mqttLogLevelInt = DEFAULT_MQTT_LOG_LEVEL_INT;
+-            _updateMqttMinLogLevel();
+-        }
+-
+-        // Allocate queue storage in PSRAM
+-        uint32_t queueLength = MQTT_LOG_QUEUE_SIZE / sizeof(LogEntry);
+-        size_t realQueueSize = queueLength * sizeof(LogEntry);
+-        _logQueueStorage = (uint8_t*)ps_malloc(realQueueSize);
+-
+-        if (_logQueueStorage == nullptr) {
+-            Serial.printf("[ERROR] Failed to allocate PSRAM for MQTT log queue (%d bytes)\n", realQueueSize);
+-            isInitializing = false;
+-            return false;
+-        }
+-
+-        _logQueue = xQueueCreateStatic(queueLength, sizeof(LogEntry), _logQueueStorage, &_logQueueStruct);
+-        if (_logQueue == nullptr) {
+-            Serial.println("[ERROR] Failed to create MQTT log queue");
+-            free(_logQueueStorage);
+-            _logQueueStorage = nullptr;
+-            isInitializing = false;
+-            return false;
+-        }
+-
+-        Serial.printf("[DEBUG] MQTT log queue initialized with PSRAM buffer (%d bytes) | Free PSRAM: %d bytes\n", realQueueSize, heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+-        isInitializing = false;
+-        return true;
+-    }
+-
+-    bool _initializeMeterQueue()
+-    {
+-        if (_meterQueueStorage != nullptr) return true;
+-
+-        // Allocate queue storage in PSRAM
+-        uint32_t queueLength = MQTT_METER_QUEUE_SIZE / sizeof(PayloadMeter);
+-        size_t realQueueSize = queueLength * sizeof(PayloadMeter);
+-        _meterQueueStorage = (uint8_t*)ps_malloc(realQueueSize);
+-
+-        if (_meterQueueStorage == nullptr) {
+-            LOG_ERROR("Failed to allocate PSRAM for MQTT meter queue (%zu bytes)\n", realQueueSize);
+-            return false;
+-        }
+-
+-        _meterQueue = xQueueCreateStatic(queueLength, sizeof(PayloadMeter), _meterQueueStorage, &_meterQueueStruct);
+-        if (_meterQueue == nullptr) {
+-            LOG_ERROR("Failed to create MQTT meter queue\n");
+-            free(_meterQueueStorage);
+-            _meterQueueStorage = nullptr;
+-            return false;
+-        }
+-
+-        LOG_DEBUG("MQTT meter queue initialized with PSRAM buffer (%zu bytes) | Free PSRAM: %zu bytes\n", realQueueSize, heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+-        return true;
+-    }
+-
+-    // Configuration management
+-    // ========================
+-    
+-    static void _loadConfigFromPreferences()
+-    {
+-        if (!acquireMutex(&_configMutex, CONFIG_MUTEX_TIMEOUT_MS)) {
+-            LOG_ERROR("Failed to acquire configuration mutex for loading preferences");
+-            return;
+-        }
+-
+-        Preferences prefs;
+-        prefs.begin(PREFERENCES_NAMESPACE_MQTT, true);
+-
+-        _cloudServicesEnabled = prefs.getBool(MQTT_PREFERENCES_IS_CLOUD_SERVICES_ENABLED_KEY, DEFAULT_CLOUD_SERVICES_ENABLED);
+-        _sendPowerDataEnabled = prefs.getBool(MQTT_PREFERENCES_SEND_POWER_DATA_KEY, DEFAULT_SEND_POWER_DATA_ENABLED);
+-        _mqttLogLevelInt = prefs.getUChar(MQTT_PREFERENCES_MQTT_LOG_LEVEL_KEY, DEFAULT_MQTT_LOG_LEVEL_INT);
+-        _updateMqttMinLogLevel(); // Convert integer to LogLevel enum
+-
+-        LOG_DEBUG("Cloud services enabled: %s, Send power data enabled: %s, MQTT log level: %u",
+-                   _cloudServicesEnabled ? "true" : "false",
+-                   _sendPowerDataEnabled ? "true" : "false",
+-                   _mqttLogLevelInt);
+-
+-        prefs.end();
+-        releaseMutex(&_configMutex);
+-
+-        _saveConfigToPreferences();
+-        LOG_DEBUG("MQTT preferences loaded");
+-    }
+-
+-    static void _saveConfigToPreferences()
+-    {
+-        _saveCloudServicesEnabledToPreferences(_cloudServicesEnabled);
+-        _saveSendPowerDataEnabledToPreferences(_sendPowerDataEnabled);
+-        _saveMqttLogLevelToPreferences(_mqttLogLevelInt);
+-        
+-        LOG_DEBUG("MQTT preferences saved");
+-    }
+-
+-    static void _setSendPowerDataEnabled(bool enabled)
+-    {
+-        _sendPowerDataEnabled = enabled;
+-        _saveSendPowerDataEnabledToPreferences(enabled);
+-        LOG_DEBUG("Set send power data enabled to %s", enabled ? "true" : "false");
+-    }
+-
+-    static void _updateMqttMinLogLevel()
+-    {
+-        // Convert integer to LogLevel enum (0=VERBOSE, 1=DEBUG, 2=INFO, 3=WARNING, 4=ERROR, 5=FATAL)
+-        switch (_mqttLogLevelInt) {
+-            case 0: _mqttMinLogLevel = LogLevel::VERBOSE; break;
+-            case 1: _mqttMinLogLevel = LogLevel::DEBUG; break;
+-            case 2: _mqttMinLogLevel = LogLevel::INFO; break;
+-            case 3: _mqttMinLogLevel = LogLevel::WARNING; break;
+-            case 4: _mqttMinLogLevel = LogLevel::ERROR; break;
+-            case 5: _mqttMinLogLevel = LogLevel::FATAL; break;
+-            default: _mqttMinLogLevel = LogLevel::INFO; break; // Default fallback
+-        }
+-        Serial.printf("[DEBUG] Updated MQTT minimum log level to %u\n", _mqttLogLevelInt); // Cannot use LOG_DEBUG here to avoid recursion (this is called in _initializeLogQueue)
+-    }
+-
+-    static void _setMqttLogLevel(const char* logLevel)
+-    {
+-        if (!acquireMutex(&_configMutex, CONFIG_MUTEX_TIMEOUT_MS)) {
+-            LOG_ERROR("Failed to acquire configuration mutex for setting MQTT log level");
+-            return;
+-        }
+-
+-        if (logLevel == nullptr) {
+-            LOG_ERROR("Invalid MQTT log level provided");
+-            releaseMutex(&_configMutex);
+-            return;
+-        }
+-
+-        // Convert string to integer
+-        uint8_t levelInt = DEFAULT_MQTT_LOG_LEVEL_INT; // Default fallback
+-        if (strcmp(logLevel, "VERBOSE") == 0) levelInt = 0;
+-        else if (strcmp(logLevel, "DEBUG") == 0) levelInt = 1;
+-        else if (strcmp(logLevel, "INFO") == 0) levelInt = 2;
+-        else if (strcmp(logLevel, "WARNING") == 0) levelInt = 3;
+-        else if (strcmp(logLevel, "ERROR") == 0) levelInt = 4;
+-        else if (strcmp(logLevel, "FATAL") == 0) levelInt = 5;
+-        else {
+-            LOG_ERROR("Invalid log level: %s", logLevel);
+-            releaseMutex(&_configMutex);
+-            return;
+-        }
+-
+-        _mqttLogLevelInt = levelInt;
+-        _updateMqttMinLogLevel();
+-        _saveMqttLogLevelToPreferences(_mqttLogLevelInt);
+-        releaseMutex(&_configMutex);
+-
+-        LOG_DEBUG("MQTT log level set to %s (%d)", logLevel, _mqttLogLevelInt);
+-    }
+-
+-    static void _saveCloudServicesEnabledToPreferences(bool enabled) {
+-        Preferences prefs;
+-        
+-        prefs.begin(PREFERENCES_NAMESPACE_MQTT, false);
+-        size_t bytesWritten = prefs.putBool(MQTT_PREFERENCES_IS_CLOUD_SERVICES_ENABLED_KEY, enabled);
+-        if (bytesWritten == 0) LOG_ERROR("Failed to save cloud services enabled preference");
+-
+-        prefs.end();
+-    }
+-
+-    static void _saveSendPowerDataEnabledToPreferences(bool enabled) {
+-        Preferences prefs;
+-
+-        prefs.begin(PREFERENCES_NAMESPACE_MQTT, false);
+-        size_t bytesWritten = prefs.putBool(MQTT_PREFERENCES_SEND_POWER_DATA_KEY, enabled);
+-        if (bytesWritten == 0) LOG_ERROR("Failed to save send power data enabled preference");
+-        
+-        prefs.end();
+-    }
+-
+-    static void _saveMqttLogLevelToPreferences(uint8_t logLevel) {
+-        Preferences prefs;
+-
+-        prefs.begin(PREFERENCES_NAMESPACE_MQTT, false);
+-        size_t bytesWritten = prefs.putUChar(MQTT_PREFERENCES_MQTT_LOG_LEVEL_KEY, logLevel);
+-        if (bytesWritten == 0) {
+-            LOG_ERROR("Failed to save MQTT log level preference: %d", logLevel);
+-        }
+-        
+-        prefs.end();
+-    }
+-
+-    // Task management
+-    // ===============
+-
+-    static void _startTask()
+-    {
+-        if (_taskHandle != nullptr) {
+-            LOG_DEBUG("MQTT task is already running");
+-            return;
+-        }
+-
+-        LOG_DEBUG("Starting MQTT task");
+-
+-        if (!_initializeLogQueue()) {
+-            LOG_ERROR("Failed to initialize MQTT log queue");
+-            return;
+-        }
+-
+-        if (!_initializeMeterQueue()) {
+-            LOG_ERROR("Failed to initialize MQTT meter queue");
+-            return;
+-        }
+-
+-        _nextMqttConnectionAttemptMillis = 0;
+-        _mqttConnectionAttempt = 0;
+-        
+-        LOG_DEBUG("Starting MQTT task with %d bytes stack in internal RAM (uses NVS)", MQTT_TASK_STACK_SIZE);
+-
+-        BaseType_t result = xTaskCreate(
+-            _mqttTask,
+-            MQTT_TASK_NAME,
+-            MQTT_TASK_STACK_SIZE,
+-            nullptr,
+-            MQTT_TASK_PRIORITY,
+-            &_taskHandle);
+-
+-        if (result != pdPASS) {
+-            LOG_ERROR("Failed to create MQTT task");
+-            _taskHandle = nullptr;
+-        }
+-    }
+-
+-    static void _stopTask() { 
+-        stopTaskGracefully(&_taskHandle, "MQTT task"); 
+-    }
+-
+-    static void _mqttTask(void *parameter)
+-    {
+-        LOG_DEBUG("MQTT task started");
+-        
+-        _taskShouldRun = true;
+-        _lastLoopToPublishData = false;
+-
+-        while (_taskShouldRun)
+-        {
+-            // Skip processing if WiFi is not connected
+-            if (CustomWifi::isFullyConnected()) {
+-                switch (_currentState) {
+-                    case MqttState::IDLE:                    _handleIdleState(); break;
+-                    case MqttState::CLAIMING_CERTIFICATES:   _handleClaimingState(); break;
+-                    case MqttState::SETTING_UP_CERTIFICATES: _handleSettingUpCertificatesState(); break;
+-                    case MqttState::CONNECTING:              _handleConnectingState(); break;
+-                    case MqttState::CONNECTED:               _handleConnectedState(); break;
+-                    }
+-            }
+-            
+-            // If we receive a signal to stop the task, we try to publish all the data and flushing the queues so we avoid losing data
+-            if (_lastLoopToPublishData) {
+-                _lastLoopToPublishData = false;
+-                _taskShouldRun = false;
+-            } else if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(MQTT_LOOP_INTERVAL)) > 0) { 
+-                _lastLoopToPublishData = true; 
+-                _publishMqtt.meter = true;
+-                _publishMqtt.systemDynamic = true;
+-                _publishMqtt.statistics = true;
+-                break; 
+-            }
+-        }
+-        
+-        _clientMqtt.disconnect();
+-        _setState(MqttState::IDLE);
+-        LOG_DEBUG("MQTT task stopping");
+-        _taskHandle = nullptr;
+-        vTaskDelete(nullptr);
+-    }
+-
+-    // Topic management
+-    // ================
+-    static void _constructMqttTopicReservedThings(const char* finalTopic, char* topicBuffer, size_t topicBufferSize) {
+-        // Example: $aws/things/588c81c47a5c/jobs/notify-next
+-        snprintf(
+-            topicBuffer,
+-            topicBufferSize,
+-            "%s/%s/%s",
+-            MQTT_THINGS,
+-            DEVICE_ID,
+-            finalTopic
+-        );
+-
+-        LOG_DEBUG("Constructing MQTT reserved things topic for %s | %s", finalTopic, topicBuffer);
+-    }
+-
+-    static void _constructMqttTopicWithRule(const char* ruleName, const char* finalTopic, char* topicBuffer, size_t topicBufferSize) {
+-        snprintf(
+-            topicBuffer,
+-            topicBufferSize,
+-            "%s/%s/%s/%s/%s/%s",
+-            MQTT_BASIC_INGEST,
+-            ruleName,
+-            MQTT_TOPIC_1,
+-            MQTT_TOPIC_2,
+-            DEVICE_ID,
+-            finalTopic
+-        );
+-
+-        LOG_DEBUG("Constructing MQTT topic with rule for %s | %s", finalTopic, topicBuffer);
+-    }
+-
+-    static void _constructMqttTopic(const char* finalTopic, char* topicBuffer, size_t topicBufferSize) {
+-        snprintf(
+-            topicBuffer,
+-            topicBufferSize,
+-            "%s/%s/%s/%s",
+-            MQTT_TOPIC_1,
+-            MQTT_TOPIC_2,
+-            DEVICE_ID,
+-            finalTopic
+-        );
+-
+-        LOG_DEBUG("Constructing MQTT topic for %s | %s", finalTopic, topicBuffer);
+-    }
+-
+-    static void _setupTopics() {
+-        _setTopicMeter();
+-        _setTopicSystemStatic();
+-        _setTopicSystemDynamic();
+-        _setTopicChannel();
+-        _setTopicStatistics();
+-        _setTopicCrash();
+-        _setTopicLog();
+-        _setTopicProvisioningRequest();
+-
+-        LOG_DEBUG("MQTT topics setup complete");
+-    }
+-
+-    static void _setTopicMeter() { _constructMqttTopicWithRule(AWS_IOT_CORE_RULE_METER, MQTT_TOPIC_METER, _mqttTopicMeter, sizeof(_mqttTopicMeter)); }
+-    static void _setTopicSystemStatic() { _constructMqttTopic(MQTT_TOPIC_SYSTEM_STATIC, _mqttTopicSystemStatic, sizeof(_mqttTopicSystemStatic)); }
+-    static void _setTopicSystemDynamic() { _constructMqttTopic(MQTT_TOPIC_SYSTEM_DYNAMIC, _mqttTopicSystemDynamic, sizeof(_mqttTopicSystemDynamic)); }
+-    static void _setTopicChannel() { _constructMqttTopic(MQTT_TOPIC_CHANNEL, _mqttTopicChannel, sizeof(_mqttTopicChannel)); }
+-    static void _setTopicStatistics() { _constructMqttTopic(MQTT_TOPIC_STATISTICS, _mqttTopicStatistics, sizeof(_mqttTopicStatistics)); }
+-    static void _setTopicCrash() { _constructMqttTopic(MQTT_TOPIC_CRASH, _mqttTopicCrash, sizeof(_mqttTopicCrash)); }
+-    static void _setTopicLog() { _constructMqttTopicWithRule(AWS_IOT_CORE_RULE_LOG, MQTT_TOPIC_LOG, _mqttTopicLog, sizeof(_mqttTopicLog)); }
+-    static void _setTopicProvisioningRequest() { _constructMqttTopic(MQTT_TOPIC_PROVISIONING_REQUEST, _mqttTopicProvisioningRequest, sizeof(_mqttTopicProvisioningRequest)); }
+-
+-    static void _subscribeToTopics() {
+-        _subscribeCommand();
+-        _subscribeProvisioningResponse();
+-        _subscribeAwsIotJobs();
+-
+-        LOG_DEBUG("Subscribed to topics");
+-    }
+-
+-    static bool _subscribeToTopic(const char* topicSuffix) {
+-        char topic[MQTT_TOPIC_BUFFER_SIZE];
+-        _constructMqttTopic(topicSuffix, topic, sizeof(topic));
+-        
+-        if (!_clientMqtt.subscribe(topic, MQTT_TOPIC_SUBSCRIBE_QOS)) {
+-            LOG_WARNING("Failed to subscribe to %s", topicSuffix);
+-            return false;
+-        }
+-
+-        LOG_DEBUG("Subscribed to topic: %s", topicSuffix);
+-        return true;
+-    }
+-
+-    static void _subscribeCommand() { _subscribeToTopic(MQTT_TOPIC_SUBSCRIBE_COMMAND); }
+-    static void _subscribeProvisioningResponse() { _subscribeToTopic(MQTT_TOPIC_SUBSCRIBE_PROVISIONING_RESPONSE); }
+-    
+-    static void _subscribeAwsIotJobs() {
+-        char jobNotifyTopic[MQTT_TOPIC_BUFFER_SIZE];
+-        _constructMqttTopicReservedThings("jobs/notify-next", jobNotifyTopic, sizeof(jobNotifyTopic));
+-        
+-        char jobsAcceptedTopic[MQTT_TOPIC_BUFFER_SIZE];
+-        _constructMqttTopicReservedThings("jobs/get/accepted", jobsAcceptedTopic, sizeof(jobsAcceptedTopic));
+-
+-        char jobAcceptedTopic[MQTT_TOPIC_BUFFER_SIZE];
+-        _constructMqttTopicReservedThings("jobs/+/get/accepted", jobAcceptedTopic, sizeof(jobAcceptedTopic));
+-
+-        LOG_DEBUG("Attempting to subscribe to: %s", jobNotifyTopic);
+-        if (_clientMqtt.subscribe(jobNotifyTopic, MQTT_TOPIC_SUBSCRIBE_QOS)) {
+-            LOG_DEBUG("Subscribed to AWS IoT Jobs notify topic: %s", jobNotifyTopic);
+-        } else {
+-            LOG_WARNING("Failed to subscribe to AWS IoT Jobs notify topic: %s", jobNotifyTopic);
+-        }
+-        
+-        LOG_DEBUG("Attempting to subscribe to: %s", jobsAcceptedTopic);
+-        if (_clientMqtt.subscribe(jobsAcceptedTopic, MQTT_TOPIC_SUBSCRIBE_QOS)) {
+-            LOG_DEBUG("Subscribed to AWS IoT Jobs accepted topic: %s", jobsAcceptedTopic);
+-        } else {
+-            LOG_WARNING("Failed to subscribe to AWS IoT Jobs accepted topic: %s", jobsAcceptedTopic);
+-        }
+-
+-        LOG_DEBUG("Attempting to subscribe to: %s", jobAcceptedTopic);
+-        if (_clientMqtt.subscribe(jobAcceptedTopic, MQTT_TOPIC_SUBSCRIBE_QOS)) {
+-            LOG_DEBUG("Subscribed to AWS IoT Job accepted topic: %s", jobAcceptedTopic);
+-        } else {
+-            LOG_WARNING("Failed to subscribe to AWS IoT Job accepted topic: %s", jobAcceptedTopic);
+-        }
+-    }
+-
+-    // Subscription callback handler
+-    // =============================
+-
+-    static void _subscribeCallback(const char* topic, byte *payload, uint32_t length)
+-    {
+-        // Allocate message buffer in PSRAM to save stack memory
+-        char *message = (char*)ps_malloc(MQTT_SUBSCRIBE_MESSAGE_BUFFER_SIZE);
+-        if (!message) {
+-            LOG_ERROR("Failed to allocate subscribe message buffer in PSRAM");
+-            return;
+-        }
+-        
+-        // Ensure we don't exceed buffer bounds
+-        uint32_t maxLength = MQTT_SUBSCRIBE_MESSAGE_BUFFER_SIZE - 1; // Reserve space for null terminator
+-        if (length > maxLength) {
+-            LOG_WARNING("MQTT message from topic %s too large (%u bytes), truncating to %u", topic, length, maxLength);
+-            length = maxLength;
+-        }
+-        
+-        snprintf(message, MQTT_SUBSCRIBE_MESSAGE_BUFFER_SIZE, "%.*s", (int)length, (char*)payload);
+-
+-        LOG_DEBUG("Received MQTT message from %s", topic);
+-
+-        if (endsWith(topic, MQTT_TOPIC_SUBSCRIBE_COMMAND)) _handleCommandMessage(message);
+-        else if (endsWith(topic, MQTT_TOPIC_SUBSCRIBE_PROVISIONING_RESPONSE)) _handleProvisioningResponseMessage(message);
+-        else if (strstr(topic, MQTT_TOPIC_SUBSCRIBE_JOBS)) _handleAwsIotJobMessage(message, topic);
+-        else LOG_WARNING("Unknown MQTT topic received: %s", topic);
+-        
+-        // Clean up PSRAM allocation
+-        free(message);
+-    }
+-
+-    static void _handleCommandMessage(const char* message)
+-    {
+-        // Expected JSON format: {"command": "command_name", "data": {...}}
+-        SpiRamAllocator allocator;
+-        JsonDocument doc(&allocator);
+-        DeserializationError error = deserializeJson(doc, message);
+-        if (error) {
+-            LOG_ERROR("Failed to parse command JSON message (%s): %s", error.c_str(), message);
+-            return;
+-        }
+-
+-        if (!doc["command"].is<const char*>()) {
+-            LOG_ERROR("Invalid command message: missing or invalid 'command' field");
+-            return;
+-        }
+-
+-        const char* command = doc["command"].as<const char*>();
+-        SpiRamAllocator allocatorData;
+-        JsonDocument docCommandMessage(&allocatorData);
+-        docCommandMessage = doc["data"].as<JsonObject>();
+-
+-        LOG_DEBUG("Processing MQTT command: %s", command);
+-
+-        if (strcmp(command, "restart") == 0) {
+-            _handleRestartMessage();
+-        } else if (strcmp(command, "erase_certificates") == 0) {
+-            _handleEraseCertificatesMessage();
+-        } else if (strcmp(command, "set_send_power_data") == 0) {
+-            _handleSetSendPowerDataMessage(docCommandMessage);
+-        } else if (strcmp(command, "set_mqtt_log_level") == 0) {
+-            _handleSetMqttLogLevelMessage(docCommandMessage);
+-        } else {
+-            LOG_WARNING("Unknown command received: %s", command);
+-        }
+-    }
+-
+-    static void _handleRestartMessage()
+-    {
+-        setRestartSystem("Restart requested from MQTT");
+-    }
+-
+-    static void _handleProvisioningResponseMessage(const char* message)
+-    {
+-        // Expected JSON format: {"status": "success", "encryptedCertificatePem": "...", "encryptedPrivateKey": "..."}
+-        SpiRamAllocator allocator;
+-        JsonDocument doc(&allocator);
+-        DeserializationError error = deserializeJson(doc, message);
+-        if (error) {
+-            LOG_ERROR("Failed to parse provisioning response JSON message (%s): %s", error.c_str(), message);
+-            return;
+-        }
+-
+-        if (doc["status"] == "success")
+-        {
+-            // Validate that certificate fields exist and are strings
+-            if (!doc["encryptedCertificatePem"].is<const char*>() || 
+-                !doc["encryptedPrivateKey"].is<const char*>()) 
+-            {
+-                LOG_ERROR("Invalid provisioning response: missing or invalid certificate fields");
+-                return;
+-            }
+-
+-            const char* certData = doc["encryptedCertificatePem"].as<const char*>();
+-            const char* keyData = doc["encryptedPrivateKey"].as<const char*>();
+-
+-            if (!isStringLengthValid(certData, 1, CERTIFICATE_BUFFER_SIZE - 1) ||
+-                !isStringLengthValid(keyData, 1, CERTIFICATE_BUFFER_SIZE - 1)) {
+-                LOG_ERROR("Provisioning payload invalid (cert or key too large or empty)");
+-                return;
+-            }
+-
+-            Preferences preferences;
+-            preferences.begin(PREFERENCES_NAMESPACE_CERTIFICATES, false);
+-
+-            size_t writtenSize = preferences.putString(PREFS_KEY_CERTIFICATE, certData);
+-            if (writtenSize != strlen(certData)) {
+-                LOG_ERROR("Failed to write encrypted certificate to preferences (%zu != %zu)", writtenSize, strlen(certData));
+-                preferences.end();
+-                return;
+-            }
+-
+-            writtenSize = preferences.putString(PREFS_KEY_PRIVATE_KEY, keyData);
+-            if (writtenSize != strlen(keyData)) {
+-                LOG_ERROR("Failed to write encrypted private key to preferences (%zu != %zu)", writtenSize, strlen(keyData));
+-                preferences.end();
+-                return;
+-            }
+-
+-            preferences.end();
+-        } else {
+-            char buffer[STATUS_BUFFER_SIZE];
+-            safeSerializeJson(doc, buffer, sizeof(buffer), true);
+-            LOG_ERROR("Provisioning failed: %s", buffer);
+-        }
+-    }
+-
+-    static void _handleEraseCertificatesMessage()
+-    {
+-        _clearCertificates();
+-        _setState(MqttState::IDLE);
+-    }
+-
+-    static void _handleSetSendPowerDataMessage(JsonDocument &dataDoc)
+-    {
+-        // Expected data format: {"sendPowerData": true}
+-        if (dataDoc["sendPowerData"].is<bool>()) {
+-            bool sendPowerData = dataDoc["sendPowerData"].as<bool>();
+-            _setSendPowerDataEnabled(sendPowerData);
+-        } else {
+-            char buffer[STATUS_BUFFER_SIZE];
+-            safeSerializeJson(dataDoc, buffer, sizeof(buffer), true);
+-            LOG_ERROR("Invalid send power data JSON message: %s", buffer);
+-        }
+-    }
+-
+-    static void _handleSetMqttLogLevelMessage(JsonDocument &dataDoc)
+-    {
+-        // Expected data format: {"level": "INFO"}
+-        if (dataDoc["level"].is<const char*>()) {
+-            const char* level = dataDoc["level"].as<const char*>();
+-            
+-            // Validate log level
+-            if (strcmp(level, "VERBOSE") == 0 || strcmp(level, "DEBUG") == 0 || 
+-                strcmp(level, "INFO") == 0 || strcmp(level, "WARNING") == 0 || 
+-                strcmp(level, "ERROR") == 0 || strcmp(level, "FATAL") == 0) {
+-                _setMqttLogLevel(level);
+-                LOG_INFO("MQTT log level set to %s", level);
+-            } else {
+-                LOG_ERROR("Invalid log level: %s. Valid levels: VERBOSE, DEBUG, INFO, WARNING, ERROR, FATAL", level);
+-            }
+-        } else {
+-            char buffer[STATUS_BUFFER_SIZE];
+-            safeSerializeJson(dataDoc, buffer, sizeof(buffer), true);
+-            LOG_ERROR("Invalid set MQTT log level JSON message: %s", buffer);
+-        }
+-    }
+-
+-    // AWS IoT Jobs OTA functions
+-    // ==========================
+-
+-    // Custom HTTPS OTA implementation
+-    // =================================
+-
+-    static esp_err_t _otaHttpEventHandler(esp_http_client_event_t *event) {
+-        static size_t lastProgressBytes = 0;
+-        static size_t totalBytesReceived = 0;
+-        static size_t contentLength = 0;
+-        
+-        switch (event->event_id) {
+-            case HTTP_EVENT_ERROR:        LOG_DEBUG("OTA HTTPS Event Error"); break;
+-            case HTTP_EVENT_ON_CONNECTED: LOG_DEBUG("OTA HTTPS Event On Connected"); break;
+-            case HTTP_EVENT_HEADER_SENT:  LOG_DEBUG("OTA HTTPS Event Header Sent"); break;
+-            case HTTP_EVENT_ON_HEADER:    
+-                LOG_DEBUG("OTA HTTPS Event On Header, key=%s, value=%s", event->header_key, event->header_value);
+-                // Capture content length from headers
+-                if (strcmp(event->header_key, "Content-Length") == 0) {
+-                    contentLength = atoi(event->header_value);
+-                    LOG_DEBUG("OTA Content-Length: %zu bytes", contentLength);
+-                    totalBytesReceived = 0; // Reset on new download
+-                    lastProgressBytes = 0;
+-                }
+-                break;
+-            case HTTP_EVENT_ON_DATA:      
+-                // Track progress and log periodically
+-                totalBytesReceived += event->data_len;
+-                if (totalBytesReceived >= lastProgressBytes + MQTT_OTA_SIZE_REPORT_UPDATE || totalBytesReceived == event->data_len) {
+-                    float progress = contentLength > 0 ? (float)totalBytesReceived / (float)contentLength * 100.0f : 0.0f;
+-                    LOG_DEBUG("OTA MQTT progress: %.1f%% (%zu / %zu bytes)", progress, totalBytesReceived, contentLength);
+-                    lastProgressBytes = totalBytesReceived;
+-                }
+-                break;
+-            case HTTP_EVENT_ON_FINISH:    LOG_DEBUG("OTA HTTPS Event On Finish"); break;
+-            case HTTP_EVENT_DISCONNECTED: LOG_DEBUG("OTA HTTPS Event Disconnected"); break;
+-            case HTTP_EVENT_REDIRECT:     LOG_DEBUG("OTA HTTPS Event Redirect"); break;
+-        }
+-        return ESP_OK;
+-    }
+-
+-    static bool _performOtaUpdate() {
+-        LOG_DEBUG("Starting OTA update from URL: %.100s...", _otaCurrentUrl); // Truncate long URLs in logs
+-
+-        WiFiClient testClient;
+-        // Extract the DNS to test from the URL
+-        char host[URL_BUFFER_SIZE]; // Small since we don't have all the presigned stuff
+-        if (extractHost(_otaCurrentUrl, host, sizeof(host))) {
+-            if (testClient.connect(host, 443, 3000)) { // Being HTTPS, the port is 443, and timeout
+-                LOG_DEBUG("DNS resolution successful");
+-                testClient.stop();
+-            } else {
+-                LOG_WARNING("DNS resolution failed (URL: %.100s...). OTA may not work as expected.", _otaCurrentUrl);
+-            }
+-        } else {
+-            LOG_WARNING("Failed to extract host (URL: %.100s). Could not test DNS resolution.", _otaCurrentUrl);
+-        }
+-
+-        esp_http_client_config_t _httpConfig = {
+-            .url = _otaCurrentUrl,
+-            .cert_pem = AWS_IOT_CORE_CA_CERT, // Same as the one used to connect to AWS IoT Core via MQTT
+-            .event_handler = _otaHttpEventHandler,
+-            .buffer_size_tx = OTA_HTTPS_BUFFER_SIZE_TX, // Increase TX buffer to handle large presigned URLs
+-            .skip_cert_common_name_check = false
+-        };
+-
+-        esp_https_ota_config_t _otaConfig = {
+-            .http_config = &_httpConfig,
+-            .http_client_init_cb = nullptr,
+-            .bulk_flash_erase = false,
+-            .partial_http_download = false,
+-            .max_http_request_size = 0
+-        };
+-
+-        // Perform OTA without validating the partition (allows rollback if new firmware crashes)
+-        esp_err_t result = esp_https_ota(&_otaConfig);
+-
+-        if (result == ESP_OK) {
+-            LOG_INFO("OTA update downloaded successfully (not yet validated)");
+-            return true;
+-        } else {
+-            LOG_ERROR("OTA update failed with error: %s (%d)", esp_err_to_name(result), result);
+-            return false;
+-        }
+-    }
+-    
+-    static void _otaTask(void* parameter) {
+-        LOG_DEBUG("OTA task started");
+-
+-        bool otaSuccess = _performOtaUpdate();
+-
+-        if (otaSuccess) {
+-            LOG_INFO("OTA download successful for job %s. Preparing to reboot.", _otaCurrentJobId);
+-            
+-            // Get the update partition that was just written
+-            const esp_partition_t* update_partition = esp_ota_get_next_update_partition(NULL);
+-            if (!update_partition) {
+-                LOG_ERROR("Failed to get update partition");
+-                _publishOtaStatus(_otaCurrentJobId, "FAILED", "partition_error");
+-                _otaTaskHandle = nullptr;
+-                vTaskDelete(nullptr);
+-                return;
+-            }
+-            
+-            // Read the app description from the new firmware to get its SHA256
+-            esp_app_desc_t new_app_desc;
+-            esp_err_t err = esp_ota_get_partition_description(update_partition, &new_app_desc);
+-            if (err != ESP_OK) {
+-                LOG_ERROR("Failed to get partition description: %s", esp_err_to_name(err));
+-                _publishOtaStatus(_otaCurrentJobId, "FAILED", "sha256_read_error");
+-                _otaTaskHandle = nullptr;
+-                vTaskDelete(nullptr);
+-                return;
+-            }
+-            
+-            // Convert SHA256 to hex string
+-            char sha256Hex[65];
+-            _sha256ToHex(new_app_desc.app_elf_sha256, sha256Hex);
+-            
+-            // Save OTA job ID, pending state, and expected SHA256 to Preferences
+-            Preferences prefs;  
+-            if (!prefs.begin(PREFERENCES_NAMESPACE_MQTT, false)) {  
+-                LOG_ERROR("Failed to save OTA pending state - aborting OTA");  
+-                _publishOtaStatus(_otaCurrentJobId, "FAILED", "preferences_error");  
+-                _otaTaskHandle = nullptr;  
+-                vTaskDelete(nullptr);  
+-                return;  
+-            }  
+-            prefs.putString(MQTT_PREFERENCES_OTA_JOB_ID_KEY, _otaCurrentJobId);
+-            prefs.putBool(MQTT_PREFERENCES_OTA_PENDING_KEY, true);
+-            prefs.putString(MQTT_PREFERENCES_OTA_EXPECTED_SHA256_KEY, sha256Hex);
+-            prefs.end();
+-            LOG_DEBUG("Saved OTA pending state for job %s, expected SHA256: %s", _otaCurrentJobId, sha256Hex);
+-
+-            // Publish IN_PROGRESS status (download complete, about to reboot)
+-            _publishOtaStatus(_otaCurrentJobId, "IN_PROGRESS", "rebooting");
+-            
+-            // Give time for MQTT message to be sent - no need to rush to the restart
+-            delay(2000);
+-            
+-            setRestartSystem("OTA download complete, rebooting for validation");
+-        } else {
+-            LOG_ERROR("OTA download failed for job %s.", _otaCurrentJobId);
+-            
+-            // Publish failure status immediately
+-            _publishOtaStatus(_otaCurrentJobId, "FAILED", "download_failed");
+-        }
+-
+-        // Clean up
+-        _otaTaskHandle = nullptr;
+-        vTaskDelete(nullptr);
+-    }
+-
+-    static bool _validateAwsIotJobMessage(const char* message, const char* topic) {
+-        // Example of JSON from AWS:
+-        // Topic: jobs/<jobId>/get/accepted AND jobs/notify-next
+-        // {
+-        //     "timestamp": 1755593546,
+-        //     "execution": {
+-        //         "jobId": "energyme-home-deploy-00-12-31",
+-        //         "status": "QUEUED",
+-        //         "queuedAt": 1755593545,
+-        //         "lastUpdatedAt": 1755593545,
+-        //         "versionNumber": 1,
+-        //         "executionNumber": 1,
+-        //         "jobDocument": {
+-        //             "operation": "ota_update",
+-        //             "firmware": {
+-        //                 "version": "00.12.31",
+-        //                 "url": "XXX"
+-        //             }
+-        //         }
+-        //     }
+-        // }
+-        // Topic: jobs/get/accepted
+-        // {
+-        //     "timestamp": 1755608479,
+-        //     "inProgressJobs": [],
+-        //     "queuedJobs": [
+-        //             {
+-        //                 "jobId": "energyme-home-ota-00_12_31-thing-588c81c47a00",
+-        //                 "queuedAt": 1755607935,
+-        //                 "lastUpdatedAt": 1755607935,
+-        //                 "executionNumber": 1,
+-        //                 "versionNumber": 1
+-        //             }
+-        //         ]
+-        // }
+-
+-        if (!message) {
+-            LOG_WARNING("Received null message in AWS IoT job handler");
+-            return false;
+-        }
+-
+-        SpiRamAllocator allocator;
+-        JsonDocument doc(&allocator);
+-        DeserializationError error = deserializeJson(doc, message);
+-        if (error) {
+-            LOG_ERROR("Failed to parse AWS IoT job message JSON (%s): %s", error.c_str(), message);
+-            return false;
+-        }
+-
+-        if (endsWith(topic, "jobs/get/accepted")) {
+-            // Ensure at least inProgressJobs or queuedJobs is present
+-            if (!doc["inProgressJobs"].is<JsonArray>() && !doc["queuedJobs"].is<JsonArray>()) {
+-                LOG_WARNING("Job list response is missing both inProgressJobs and queuedJobs, ignoring.");
+-                return false;
+-            }
+-        } else if (endsWith(topic, "jobs/notify-next") || endsWith(topic, "/get/accepted")) {
+-            // Single job execution response (notify-next OR specific job get accepted)
+-            if (!doc["execution"].is<JsonObject>()) { LOG_DEBUG("Execution response missing 'execution' object, ignoring."); return false; } // An empty document is sent when the job queue is cleared, so null is expected
+-            if (!doc["execution"]["jobId"].is<const char*>()) { LOG_WARNING("Execution response missing jobId, ignoring."); return false; }
+-            if (!doc["execution"]["jobDocument"].is<JsonObject>()) { LOG_WARNING("Execution response missing jobDocument, ignoring."); return false; }
+-            if (!doc["execution"]["jobDocument"]["operation"].is<const char*>()) { LOG_WARNING("Execution response missing operation, ignoring."); return false; }
+-            if (!doc["execution"]["jobDocument"]["firmware"].is<JsonObject>()) { LOG_WARNING("Execution response missing firmware object, ignoring."); return false; }
+-            if (!doc["execution"]["jobDocument"]["firmware"]["url"].is<const char*>()) { LOG_WARNING("Execution response missing firmware URL, ignoring."); return false; }
+-        } else if (endsWith(topic, "/update/accepted") || endsWith(topic, "/update/rejected")) {
+-            // Handle job update response topics (AWS IoT sends these automatically when we publish job status updates)
+-            // These are confirmation messages that our job status updates were received - just acknowledge and ignore
+-            LOG_DEBUG("Received job update confirmation from AWS IoT: %s", topic);
+-            return false; // Don't process these further, just acknowledge receipt
+-        } else {
+-            LOG_WARNING("Unrecognized AWS IoT Jobs topic pattern: %s", topic);
+-            return false;
+-        }
+-
+-        // We managed to pass all checks
+-        return true;
+-    }
+-
+-    static void _handleJobListResponse(JsonDocument &doc) {
+-        // Handle queued jobs first
+-        if (doc["queuedJobs"].is<JsonArray>()) {
+-            JsonArray queuedJobs = doc["queuedJobs"].as<JsonArray>();
+-            LOG_DEBUG("Found %d queued job(s)", queuedJobs.size());
+-            
+-            for (JsonVariant job : queuedJobs) {
+-                if (job["jobId"].is<const char*>()) {
+-                    const char* jobId = job["jobId"].as<const char*>();
+-                    LOG_INFO("Requesting details for queued job: %s", jobId);
+-                    _publishOtaJobDetail(jobId);
+-                    break; // Process only the first job to avoid overwhelming the device
+-                }
+-            }
+-        }
+-        
+-        // Handle in-progress jobs
+-        if (doc["inProgressJobs"].is<JsonArray>()) {
+-            JsonArray inProgressJobs = doc["inProgressJobs"].as<JsonArray>();
+-            LOG_DEBUG("Found %d in-progress job(s)", inProgressJobs.size());
+-            
+-            for (JsonVariant job : inProgressJobs) {
+-                if (job["jobId"].is<const char*>()) {
+-                    const char* jobId = job["jobId"].as<const char*>();
+-                    LOG_INFO("Requesting details for in-progress job: %s", jobId);
+-                    _publishOtaJobDetail(jobId);
+-                    break; // Process only the first job
+-                }
+-            }
+-        }
+-    }
+-
+-    static void _handleSingleJobExecution(JsonDocument &doc) {
+-        const char* jobId = doc["execution"]["jobId"].as<const char*>();
+-        const char* operation = doc["execution"]["jobDocument"]["operation"].as<const char*>();
+-        const char* url = doc["execution"]["jobDocument"]["firmware"]["url"].as<const char*>();
+-
+-        // Additional validation for operation type (validation function only checks existence)
+-        if (strcmp(operation, "ota_update") != 0) {
+-            LOG_WARNING("Job operation '%s' is not supported, rejecting job %s.", operation, jobId);
+-            _publishOtaStatus(jobId, "REJECTED", "unsupported_operation");
+-            return;
+-        }
+-
+-        // Check if there is already a OTA job being validated (no need to check the ID since only one can be active at a time)
+-        // If so, skip it to prevent download loop during validation period
+-        if (_otaValidationTaskHandle != nullptr) {
+-            LOG_DEBUG("Skipping OTA job '%s' - already being validated", jobId);
+-            return;
+-        }
+-
+-        // Check if there is already an OTA job being downloaded  
+-        if (_otaTaskHandle != nullptr) {  
+-            LOG_DEBUG("Skipping OTA job '%s' - download already in progress", jobId);  
+-            return;  
+-        }
+-
+-        LOG_INFO("Received OTA Job '%s'. Firmware URL length: %d", jobId, strlen(url));
+-
+-        // Acknowledge the job and set status to IN_PROGRESS
+-        _publishOtaStatus(jobId, "IN_PROGRESS", "downloading");
+-
+-        // Save in the static variables to ensure we don't have any dangling pointers
+-        snprintf(_otaCurrentUrl, OTA_PRESIGNED_URL_BUFFER_SIZE, "%s", url);
+-        snprintf(_otaCurrentJobId, sizeof(_otaCurrentJobId), "%s", jobId);
+-
+-        LOG_DEBUG("Starting OTA task with %d bytes stack in internal RAM (writes firmware to flash)", OTA_TASK_STACK_SIZE);
+-
+-        BaseType_t result = xTaskCreate(
+-            _otaTask, 
+-            OTA_TASK_NAME, 
+-            OTA_TASK_STACK_SIZE, 
+-            nullptr,
+-            OTA_TASK_PRIORITY, 
+-            &_otaTaskHandle);
+-
+-        if (result != pdPASS) {
+-            LOG_ERROR("Failed to create OTA task");
+-        }
+-    }
+-
+-    static void _handleAwsIotJobMessage(const char* message, const char* topic) {
+-        if (!_validateAwsIotJobMessage(message, topic)) return;
+-
+-        SpiRamAllocator allocator;
+-        JsonDocument doc(&allocator);
+-        DeserializationError error = deserializeJson(doc, message);
+-        if (error) {
+-            LOG_ERROR("Failed to deserialize validated AWS IoT job message (%s)", error.c_str());
+-            return;
+-        }
+-
+-        if (endsWith(topic, "jobs/get/accepted")) _handleJobListResponse(doc);
+-        else if (endsWith(topic, "jobs/notify-next") || strstr(topic, "/get/accepted") != nullptr) _handleSingleJobExecution(doc);
+-    }
+-
+-    // Publishing functions
+-    // ====================
+-
+-    static void _publishMeter() {
+-        // Check if we have any data to publish
+-        UBaseType_t queueSize = _meterQueue ? uxQueueMessagesWaiting(_meterQueue) : 0;
+-
+-        bool hasQueueData = (queueSize > 0 && _sendPowerDataEnabled); // Only consider queue if power data is enabled
+-        bool hasChannelData = false;
+-        
+-        // Check if any channels have valid data (always include energy data)
+-        for (uint8_t i = 0; i < CHANNEL_COUNT && !hasChannelData; i++) {
+-            if (Ade7953::isChannelActive(i) && Ade7953::hasChannelValidMeasurements(i)) {
+-                hasChannelData = true;
+-            }
+-        }
+-        
+-        // Always publish if we have voltage or channel energy data, queue data is optional
+-        if (!hasChannelData && !hasQueueData) {
+-            LOG_VERBOSE("No valid meter data to publish");
+-            return;
+-        }
+-        
+-        // Any error is already logged in _publishMeterJson()
+-        if (_publishMeterJson()) _lastMillisMeterPublished = millis64();
+-    }
+-    
+-    static void _publishSystemStatic() {
+-        SpiRamAllocator allocator;
+-        JsonDocument doc(&allocator);
+-        doc["unixTime"] = CustomTime::getUnixTimeMilliseconds();
+-
+-        JsonDocument docSystemStatic;
+-        SystemStaticInfo systemStaticInfo;
+-        populateSystemStaticInfo(systemStaticInfo);
+-        systemStaticInfoToJson(systemStaticInfo, docSystemStatic);
+-        doc["data"] = docSystemStatic;
+-
+-        if (_publishJsonStreaming(doc, _mqttTopicSystemStatic, true)) { // retain static info since it is idempotent
+-            _publishMqtt.systemStatic = false; 
+-            LOG_DEBUG("System static info published to MQTT");
+-        } else {
+-            LOG_ERROR("Failed to publish system static info");
+-        }
+-    }
+-
+-    static void _publishSystemDynamic() {
+-        SpiRamAllocator allocator;
+-        JsonDocument doc(&allocator);
+-        doc["unixTime"] = CustomTime::getUnixTimeMilliseconds();
+-
+-        JsonDocument docSystemDynamic;
+-        SystemDynamicInfo systemDynamicInfo;
+-        populateSystemDynamicInfo(systemDynamicInfo);
+-        systemDynamicInfoToJson(systemDynamicInfo, docSystemDynamic);
+-        doc["data"] = docSystemDynamic;
+-
+-        if (_publishJsonStreaming(doc, _mqttTopicSystemDynamic)) {
+-            _publishMqtt.systemDynamic = false;
+-            _lastMillisSystemDynamicPublished = millis64();
+-            LOG_DEBUG("System dynamic info published to MQTT");
+-        } else {
+-            LOG_ERROR("Failed to publish system dynamic info");
+-        }
+-    }
+-
+-    static void _publishChannel() {
+-        SpiRamAllocator allocator;
+-        JsonDocument doc(&allocator);
+-        doc["unixTime"] = CustomTime::getUnixTimeMilliseconds();
+-
+-        SpiRamAllocator allocatorData;
+-        JsonDocument docChannelData(&allocatorData);
+-        Ade7953::getAllChannelDataAsJson(docChannelData);
+-
+-        doc["data"] = docChannelData;
+-
+-        if (_publishJsonStreaming(doc, _mqttTopicChannel, true)) { // retain channel info since it is idempotent
+-            _publishMqtt.channel = false;
+-            LOG_DEBUG("Channel data published to MQTT");
+-        } else {
+-            LOG_ERROR("Failed to publish channel data");
+-        }
+-    }
+-
+-    static void _publishStatistics() {
+-        SpiRamAllocator allocator;
+-        JsonDocument doc(&allocator);
+-        doc["unixTime"] = CustomTime::getUnixTimeMilliseconds();
+-
+-        SpiRamAllocator allocatorStatistics;
+-        JsonDocument docStatistics(&allocatorStatistics);
+-        statisticsToJson(statistics, docStatistics);
+-        doc["statistics"] = docStatistics;
+-
+-        if (_publishJsonStreaming(doc, _mqttTopicStatistics)) {
+-            _publishMqtt.statistics = false;
+-            _lastMillisStatisticsPublished = millis64();
+-            LOG_DEBUG("Statistics published to MQTT");
+-        } else {
+-            LOG_ERROR("Failed to publish statistics");
+-        }
+-    }
+-
+-    static void _publishCrash() {
+-        if (!_publishCrashJson()) {
+-            LOG_ERROR("Failed to publish crash data");
+-            _publishMqtt.crash = false; // Need this to avoid infinite loop (fail - retry)
+-            return;
+-        }
+-
+-        _publishMqtt.crash = false;
+-    }
+-
+-    static void _publishOtaJobsRequest() {
+-        if (!_publishOtaJobsRequestJson()) {
+-            LOG_ERROR("Failed to publish OTA request");
+-            return;
+-        }
+-
+-        _publishMqtt.requestOta = false;
+-    }
+-
+-    static void _publishLog(const LogEntry& entry)
+-    {
+-        char logTopic[sizeof(_mqttTopicLog) + 8 + 2]; // 8 is the maximum size of the log level string
+-        snprintf(logTopic, sizeof(logTopic), "%s/%s", _mqttTopicLog, AdvancedLogger::logLevelToStringLower(entry.level));
+-
+-        SpiRamAllocator allocator;
+-        JsonDocument doc(&allocator);
+-        char timestamp[TIMESTAMP_ISO_BUFFER_SIZE];
+-        AdvancedLogger::getTimestampIsoUtcFromUnixTimeMilliseconds(entry.unixTimeMilliseconds, timestamp, sizeof(timestamp));
+-        
+-        doc["timestamp"] = timestamp;
+-        doc["millis"] = entry.millis;
+-        doc["core"] = entry.coreId;
+-        doc["file"] = entry.file;
+-        doc["function"] = entry.function;
+-        doc["message"] = entry.message;
+-
+-        if (!_publishJsonStreaming(doc, logTopic)) {
+-            LOG_ERROR("Failed to publish log entry via streaming");
+-        }
+-    }
+-
+-    static bool _publishProvisioningRequest() {
+-        SpiRamAllocator allocator;
+-        JsonDocument doc(&allocator);
+-
+-        doc["unixTime"] = CustomTime::getUnixTimeMilliseconds();
+-        doc["firmwareVersion"] = FIRMWARE_BUILD_VERSION;
+-        doc["sketchMD5"] = ESP.getSketchMD5();
+-        doc["chipId"] = ESP.getEfuseMac();
+-
+-        // Read eFuse provisioning data if available
+-        EfuseProvisioningData efuseData;
+-        if (readEfuseProvisioningData(efuseData)) {
+-            doc["serialNumber"] = efuseData.serial;
+-            doc["manufacturingDate"] = efuseData.manufacturingDate;
+-            doc["hardwareVersion"] = efuseData.hardwareVersion;
+-        }
+-
+-        return _publishJsonStreaming(doc, _mqttTopicProvisioningRequest);
+-    }
+-
+-    static void _checkPublishMqtt() {
+-        if (_publishMqtt.meter) {_publishMeter();}
+-        if (_publishMqtt.systemStatic) {_publishSystemStatic();}
+-        if (_publishMqtt.systemDynamic) {_publishSystemDynamic();}
+-        if (_publishMqtt.channel) {_publishChannel();}
+-        if (_publishMqtt.statistics) {_publishStatistics();}
+-        if (_publishMqtt.crash) {_publishCrash();}
+-        if (_publishMqtt.requestOta) {_publishOtaJobsRequest();}
+-    }
+-
+-    static void _checkIfPublishMeterNeeded() {
+-        UBaseType_t queueSize = _meterQueue ? uxQueueMessagesWaiting(_meterQueue) : 0;
+-        size_t estimatedJsonSize = queueSize * MQTT_METER_ESTIMATED_PER_ENTRY + MQTT_METER_ESTIMATED_ENERGY_VOLTAGE_OVERHEAD_BYTES;
+-        
+-        // Publish if:
+-        // 1. Queue reaches threshold (at least the billable size for efficiency) AND power data is enabled (trigger only), OR
+-        // 2. Enough time has passed (for voltage/energy data, regardless of queue state)
+-        // Real JSON size is checked during _publishMeterStreaming() with measureJson()
+-        // It is better to underestimate here (thus, the real payload will be more than 5kB) so we use all of the billable size
+-        // and only "risk" losing a few entries, which will just be published on the next cycle
+-        if (
+-            ((estimatedJsonSize >= AWS_IOT_CORE_MQTT_PAYLOAD_MINIMUM_BILLABLE) && _sendPowerDataEnabled) ||
+-            ((millis64() - _lastMillisMeterPublished) > MQTT_MAX_INTERVAL_METER_PUBLISH)
+-        ) {
+-            _publishMqtt.meter = true;
+-            LOG_DEBUG("Set flag to publish meter data (queue: %u entries, real size checked during publish)", queueSize);
+-        }
+-    }
+-
+-    static void _checkIfPublishSystemDynamicNeeded() {
+-        if ((millis64() - _lastMillisSystemDynamicPublished) > MQTT_MAX_INTERVAL_SYSTEM_DYNAMIC_PUBLISH) {
+-            _publishMqtt.systemDynamic = true;
+-            LOG_DEBUG("Set flag to publish system dynamic");
+-        }
+-    }
+-    
+-    static void _checkIfPublishStatisticsNeeded() {
+-        if ((millis64() - _lastMillisStatisticsPublished) > MQTT_MAX_INTERVAL_STATISTICS_PUBLISH) {
+-            _publishMqtt.statistics = true;
+-            LOG_DEBUG("Set flag to publish statistics");
+-        }
+-    }
+-
+-    // MQTT operations
+-    // ===============
+-
+-    static bool _setupMqttWithDeviceCertificates() {
+-        if (!_setCertificatesFromPreferences()) {
+-            LOG_ERROR("Failed to set certificates");
+-            return false;
+-        }
+-
+-        // Check if certificate buffers are allocated
+-        if (_awsIotCoreCert == nullptr || _awsIotCorePrivateKey == nullptr) {
+-            LOG_ERROR("Certificate buffers not allocated");
+-            return false;
+-        }
+-
+-        // Validate certificates before setting them
+-        if (!_validateCertificateFormat(_awsIotCoreCert, "device cert") ||
+-            !_validateCertificateFormat(_awsIotCorePrivateKey, "private key")) {
+-            LOG_ERROR("Certificate validation failed");
+-            return false;
+-        }
+-
+-        _net.setCACert(AWS_IOT_CORE_CA_CERT);
+-        _net.setCertificate(_awsIotCoreCert);
+-        _net.setPrivateKey(_awsIotCorePrivateKey);
+-
+-        LOG_DEBUG("MQTT certificates setup complete");
+-        return true;
+-    }
+-
+-    static bool _connectMqtt()
+-    {
+-        LOG_DEBUG("Attempting to connect to MQTT (attempt %lu)...", _mqttConnectionAttempt + 1);
+-
+-        if (_clientMqtt.connect(DEVICE_ID)) // Automatically uses the certificates set in _setupMqttWithDeviceCertificates
+-        {
+-            LOG_INFO("Connected to MQTT");
+-
+-            _mqttConnectionAttempt = 0; // Reset attempt counter on success
+-            _nextMqttConnectionAttemptMillis = 0; // Reset next attempt time
+-            statistics.mqttConnections++;
+-
+-            _subscribeToTopics();
+-
+-            // Publish data on connection (except meter and crash)
+-            _publishMqtt.systemStatic = true;
+-            _publishMqtt.systemDynamic = true;
+-            _publishMqtt.statistics = true;
+-            _publishMqtt.channel = true;
+-            _publishMqtt.requestOta = true;
+-
+-            return true;
+-        } else {
+-            int32_t currentState = _clientMqtt.state();
+-            _mqttConnectionAttempt++;
+-            statistics.mqttConnectionErrors++;
+-
+-            if (currentState == MQTT_CONNECT_BAD_CREDENTIALS || currentState == MQTT_CONNECT_UNAUTHORIZED) {
+-                LOG_ERROR("MQTT connection failed due to authorization error (%d). Clearing certificates", currentState);
+-                _clearCertificates();
+-
+-                // Hold the MQTT task for a bit before going again at the whole process
+-                uint64_t backoffDelay = calculateExponentialBackoff(_mqttConnectionAttempt, MQTT_INITIAL_RETRY_INTERVAL, MQTT_MAX_RETRY_INTERVAL, MQTT_RETRY_MULTIPLIER);
+-                delay((uint32_t)backoffDelay);
+-                
+-                _setState(MqttState::IDLE); // Error state so we restart whole MQTT provisioning process (maybe certs expired?)
+-            } else {
+-                if (currentState != 0) {
+-                    LOG_ERROR("MQTT connection failed with error: %s (%d)", _getMqttStateReason(currentState), currentState);
+-                } else {
+-                    LOG_ERROR("MQTT connection failed");
+-                }
+-            }
+-
+-            // If we exceed the maximum number of connection attempts, we restart the device
+-            if (_mqttConnectionAttempt >= MQTT_MAX_CONNECTION_ATTEMPTS) {
+-                LOG_ERROR("Exceeded maximum MQTT connection attempts. Restarting device...");
+-                setRestartSystem("Exceeded maximum MQTT connection attempts");
+-            }
+-
+-            uint64_t backoffDelay = calculateExponentialBackoff(_mqttConnectionAttempt, MQTT_INITIAL_RETRY_INTERVAL, MQTT_MAX_RETRY_INTERVAL, MQTT_RETRY_MULTIPLIER);
+-            _nextMqttConnectionAttemptMillis = millis64() + backoffDelay;
+-            LOG_WARNING("Failed to connect to MQTT (attempt %lu). Reason: %s. Next attempt in %llu ms", _mqttConnectionAttempt, _getMqttStateReason(currentState), backoffDelay);
+-
+-            return false;
+-        }
+-    }
+-
+-    static bool _setCertificatesFromPreferences() {
+-        // Check if certificate buffers are allocated
+-        if (_awsIotCoreCert == nullptr || _awsIotCorePrivateKey == nullptr) {
+-            LOG_ERROR("Certificate buffers not allocated");
+-            return false;
+-        }
+-        
+-        // Ensure the certificates are clean
+-        memset(_awsIotCoreCert, 0, CERTIFICATE_BUFFER_SIZE);
+-        memset(_awsIotCorePrivateKey, 0, CERTIFICATE_BUFFER_SIZE);
+-
+-        _readEncryptedPreferences(PREFS_KEY_CERTIFICATE, preshared_encryption_key, _awsIotCoreCert, CERTIFICATE_BUFFER_SIZE);
+-        _readEncryptedPreferences(PREFS_KEY_PRIVATE_KEY, preshared_encryption_key, _awsIotCorePrivateKey, CERTIFICATE_BUFFER_SIZE);
+-
+-        // Ensure the certs are valid by looking for the PEM header
+-        if (
+-            strlen(_awsIotCoreCert) == 0 || 
+-            strlen(_awsIotCorePrivateKey) == 0 ||
+-            !strstr(_awsIotCoreCert, "-----BEGIN CERTIFICATE-----") ||
+-            (
+-                !strstr(_awsIotCorePrivateKey, "-----BEGIN PRIVATE KEY-----") &&
+-                !strstr(_awsIotCorePrivateKey, "-----BEGIN RSA PRIVATE KEY-----")
+-            )
+-        ) {
+-            LOG_ERROR("Invalid device certificates");
+-            _clearCertificates();
+-            return false;
+-        }
+-
+-        LOG_DEBUG("Certificates set and validated");
+-        return true;
+-    }
+-
+-    static bool _claimProcess() {
+-        LOG_DEBUG("Claiming certificates...");
+-
+-        _net.setCACert(AWS_IOT_CORE_CA_CERT);
+-        _net.setCertificate(aws_iot_core_cert_certclaim);
+-        _net.setPrivateKey(aws_iot_core_cert_privateclaim);
+-
+-        LOG_DEBUG("MQTT setup for claiming certificates complete");
+-
+-        // Connect with controlled attempts + backoff
+-        for (int32_t connectionAttempt = 0; connectionAttempt < MQTT_CLAIM_MAX_CONNECTION_PUBLISH_ATTEMPT; ++connectionAttempt) {
+-            LOG_DEBUG("Attempting to connect to MQTT for claiming certificates (%d/%d)...", connectionAttempt + 1, MQTT_CLAIM_MAX_CONNECTION_PUBLISH_ATTEMPT);
+-
+-            if (_clientMqtt.connect(DEVICE_ID)) {
+-                LOG_DEBUG("Connected to MQTT for claiming certificates");
+-                statistics.mqttConnections++;
+-                break;
+-            }
+-
+-            LOG_WARNING("Failed to connect to MQTT for claiming certificates (attempt %d). Reason: %s", connectionAttempt + 1, _getMqttStateReason(_clientMqtt.state()));
+-            statistics.mqttConnectionErrors++;
+-
+-            uint64_t backoffDelay = calculateExponentialBackoff(connectionAttempt, MQTT_CLAIM_INITIAL_RETRY_INTERVAL, MQTT_CLAIM_MAX_RETRY_INTERVAL, MQTT_CLAIM_RETRY_MULTIPLIER);
+-            if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(backoffDelay)) > 0) { _taskShouldRun = false; return false; }
+-
+-            if (connectionAttempt == MQTT_CLAIM_MAX_CONNECTION_PUBLISH_ATTEMPT - 1) {
+-                LOG_ERROR("Failed to connect to MQTT for claiming certificates after %d attempts", MQTT_CLAIM_MAX_CONNECTION_PUBLISH_ATTEMPT);
+-                return false;
+-            }
+-        }
+-
+-        // We are connected. Now subscribe to the provisioning response topic (only one needed now)
+-        _subscribeProvisioningResponse();
+-
+-        // Publish provisioning request (limited retries)
+-        for (int32_t publishAttempt = 0; publishAttempt < MQTT_CLAIM_MAX_CONNECTION_PUBLISH_ATTEMPT; ++publishAttempt) {
+-            LOG_DEBUG("Attempting to publish provisioning request (%d/%d)...", publishAttempt + 1, MQTT_CLAIM_MAX_CONNECTION_PUBLISH_ATTEMPT);
+-
+-            if (_publishProvisioningRequest()) {
+-                LOG_DEBUG("Provisioning request published");
+-                break;
+-            }
+-            
+-            LOG_WARNING("Failed to publish provisioning request (%d/%d)", publishAttempt + 1, MQTT_CLAIM_MAX_CONNECTION_PUBLISH_ATTEMPT);
+-            statistics.mqttMessagesPublishedError++;
+-
+-            uint64_t backoffDelay = calculateExponentialBackoff(publishAttempt, MQTT_CLAIM_INITIAL_RETRY_INTERVAL, MQTT_CLAIM_MAX_RETRY_INTERVAL, MQTT_CLAIM_RETRY_MULTIPLIER);
+-            if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(backoffDelay)) > 0) { _taskShouldRun = false; return false; }
+-
+-            if (publishAttempt == MQTT_CLAIM_MAX_CONNECTION_PUBLISH_ATTEMPT - 1) {
+-                return false;
+-            }
+-        }
+-
+-        // We published, now we wait for response or presence of certs
+-        LOG_DEBUG("Waiting for provisioning response...");
+-        uint64_t deadline = millis64() + MQTT_CLAIM_TIMEOUT;
+-
+-        while (millis64() < deadline) {
+-            if (!_clientMqtt.loop()) {
+-                LOG_WARNING("MQTT loop failed");
+-                break;
+-            }
+-
+-            LOG_DEBUG("Waiting for provisioning response (%llu ms remaining)...", deadline - millis64());
+-
+-            if (_isDeviceCertificatesPresent()) {
+-                LOG_DEBUG("Certificates provisioning confirmed");
+-                break;
+-            }
+-
+-            if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(MQTT_CLAIMING_INTERVAL)) > 0) { _taskShouldRun = false; return false; }
+-        }
+-
+-        // Always disconnect the claim session before switching state
+-        _clientMqtt.disconnect();
+-
+-        if (_isDeviceCertificatesPresent()) { // Last check to ensure we have the certs
+-            return true;
+-        }
+-
+-        LOG_WARNING("Provisioning response timeout. Will retry later");
+-        return false;
+-    }
+-
+-    static bool _publishJsonStreaming(JsonDocument &jsonDocument, const char* topic, bool retain) {
+-        if (topic == nullptr) {
+-            LOG_WARNING("Null topic provided");
+-            statistics.mqttMessagesPublishedError++;
+-            return false;
+-        }
+-
+-        if (!CustomWifi::isFullyConnected()) { // No need to check for internet since connected() will do it anyway
+-            LOG_WARNING("WiFi not connected. Skipping streaming publish on %s", topic);
+-            statistics.mqttMessagesPublishedError++;
+-            return false;
+-        }
+-
+-        if (!_clientMqtt.connected()) {
+-            LOG_WARNING("MQTT not connected (%s). Skipping streaming publish on %s", _getMqttStateReason(_clientMqtt.state()), topic);
+-            statistics.mqttMessagesPublishedError++;
+-            return false;
+-        }
+-
+-        size_t payloadLength = measureJson(jsonDocument);
+-        if (payloadLength == 0) {
+-            LOG_WARNING("Empty JSON payload. Skipping streaming publish to %s", topic);
+-            statistics.mqttMessagesPublishedError++;
+-            return false;
+-        }
+-
+-        LOG_DEBUG("Starting streaming publish to topic '%s' with payload size %zu bytes", topic, payloadLength);
+-
+-        if (!_clientMqtt.beginPublish(topic, payloadLength, retain)) {
+-            LOG_WARNING("Failed to begin streaming publish to %s. MQTT client state: %s", topic, _getMqttStateReason(_clientMqtt.state()));
+-            statistics.mqttMessagesPublishedError++;
+-            return false;
+-        }
+-
+-        BufferingPrint bufferedMqttClient(_clientMqtt, STREAM_UTILS_MQTT_PACKET_SIZE);
+-        size_t bytesWritten = serializeJson(jsonDocument, bufferedMqttClient);
+-        bufferedMqttClient.flush();
+-        _clientMqtt.endPublish();
+-
+-        if (bytesWritten != payloadLength) {
+-            LOG_WARNING("Streaming publish size mismatch on %s: expected %zu bytes, wrote %zu bytes", topic, payloadLength, bytesWritten);
+-            statistics.mqttMessagesPublishedError++;
+-            return false;
+-        }
+-
+-        statistics.mqttMessagesPublished++;
+-        LOG_DEBUG("Streaming publish successful: %zu bytes written to topic '%s'", bytesWritten, topic);
+-        return true;
+-    }
+-
+-    // Queue processing and streaming
+-    // ==============================
+-
+-    static void _processLogQueue()
+-    {
+-        if (!_initializeLogQueue()) return;
+-
+-        LogEntry entry;
+-        uint32_t loops = 0;
+-        while (xQueueReceive(_logQueue, &entry, 0) == pdTRUE && loops < MAX_LOOP_ITERATIONS) { // Time to wait should be 0 so we don't block the publisher
+-            if (CustomWifi::isFullyConnected() && _clientMqtt.connected()) {
+-                _publishLog(entry);
+-            } else {
+-                // If not connected, put it back in the queue if there's space
+-                xQueueSendToFront(_logQueue, &entry, 0);
+-                break; // Stop processing if not connected
+-            }
+-        }
+-    }
+-
+-    static bool _publishMeterStreaming() {
+-        SpiRamAllocator allocator;
+-        JsonDocument doc(&allocator);
+-
+-        // Always add voltage data if available (independent of sendPowerDataEnabled)
+-        MeterValues meterValuesZeroChannel;
+-        
+-        if (Ade7953::getMeterValues(meterValuesZeroChannel, 0) && meterValuesZeroChannel.lastUnixTimeMilliseconds > 0) {
+-            JsonObject voltageObj = doc.add<JsonObject>();
+-            voltageObj["unixTime"] = meterValuesZeroChannel.lastUnixTimeMilliseconds;
+-            voltageObj["voltage"] = meterValuesZeroChannel.voltage;
+-        }
+-
+-        // Always add channel energy data (independent of sendPowerDataEnabled)
+-        for (uint8_t i = 0; i < CHANNEL_COUNT; i++) {
+-            if (Ade7953::isChannelActive(i) && Ade7953::hasChannelValidMeasurements(i)) {
+-                MeterValues meterValues;
+-
+-                if (!Ade7953::getMeterValues(meterValues, i)) {
+-                    LOG_DEBUG("Failed to get meter values for channel %d. Skipping for meter publishing", i);
+-                    continue;
+-                }
+-                
+-                JsonObject channelObj = doc.add<JsonObject>();
+-                channelObj["unixTime"] = meterValues.lastUnixTimeMilliseconds;
+-                channelObj["channel"] = i;
+-                channelObj["activeEnergyImported"] = roundToDecimals(meterValues.activeEnergyImported, ENERGY_DECIMALS);
+-                channelObj["activeEnergyExported"] = roundToDecimals(meterValues.activeEnergyExported, ENERGY_DECIMALS);
+-                channelObj["reactiveEnergyImported"] = roundToDecimals(meterValues.reactiveEnergyImported, ENERGY_DECIMALS);
+-                channelObj["reactiveEnergyExported"] = roundToDecimals(meterValues.reactiveEnergyExported, ENERGY_DECIMALS);
+-                channelObj["apparentEnergy"] = roundToDecimals(meterValues.apparentEnergy, ENERGY_DECIMALS);
+-            }
+-        }
+-        
+-        // Only add power data points if sendPowerDataEnabled is true and connected
+-        // CRITICAL: Check connectivity BEFORE dequeuing to prevent data loss
+-        uint32_t entriesAdded = 0;
+-        if (
+-            _sendPowerDataEnabled && // Send only if the send power data flag is enabled (to save on data)
+-            _initializeMeterQueue() && 
+-            // Ensure connectivity again!
+-            CustomWifi::isFullyConnected() &&  // Fail fast
+-            _clientMqtt.connected()
+-        ) {
+-            PayloadMeter payloadMeter;
+-            uint32_t loops = 0;
+-            while ((uxQueueMessagesWaiting(_meterQueue) > 0) && loops < MAX_LOOP_ITERATIONS) {
+-                loops++;
+-
+-                if (xQueueReceive(_meterQueue, &payloadMeter, 0) != pdTRUE) break;
+-
+-                JsonArray powerArray = doc.add<JsonArray>();
+-                powerArray.add(payloadMeter.unixTimeMs);
+-                powerArray.add(payloadMeter.channel);
+-                powerArray.add(roundToDecimals(payloadMeter.activePower, POWER_DECIMALS));
+-                powerArray.add(roundToDecimals(payloadMeter.powerFactor, POWER_FACTOR_DECIMALS));
+-                entriesAdded++;
+-
+-                // Check if we're approaching the minimum billable size (optimize costs by staying just under)
+-                if (measureJson(doc) > AWS_IOT_CORE_MQTT_PAYLOAD_MINIMUM_BILLABLE * MQTT_METER_PAYLOAD_THRESHOLD_MULTIPLIER) {
+-                    LOG_DEBUG(
+-                        "Meter data JSON approaching billable threshold (%u bytes, max %u), stopping queue processing (missing %d points)",
+-                        measureJson(doc), AWS_IOT_CORE_MQTT_PAYLOAD_MINIMUM_BILLABLE, uxQueueMessagesWaiting(_meterQueue)
+-                    );
+-                    break; // Remaining entries will be sent in the next publish
+-                }
+-            }
+-        }
+-
+-        // Validate that we have actual data before publishing
+-        if (doc.size() == 0) {
+-            LOG_DEBUG("No meter data available for publishing");
+-            return true; // Not an error, just no data
+-        }
+-
+-        LOG_DEBUG("Publishing meter JSON with %u entries | Size: %u bytes | Queue entries added: %u | Remaining in queue: %u", 
+-                  doc.size(), measureJson(doc), entriesAdded, uxQueueMessagesWaiting(_meterQueue));
+-        
+-        return _publishJsonStreaming(doc, _mqttTopicMeter);
+-    }
+-
+-    static bool _publishMeterJson() {
+-        if (!_initializeMeterQueue()) return false;
+-
+-        // Single publish attempt - no loop to clear entire queue
+-        if (_publishMeterStreaming()) {
+-            _publishMqtt.meter = false;
+-            LOG_DEBUG("Meter data published successfully");
+-            return true;
+-        } else {
+-            LOG_ERROR("Failed to publish meter data");
+-            return false;
+-        }
+-    }
+-
+-    static bool _publishCrashJson() {
+-        // Generate a unique crash ID for this crash event
+-        uint64_t crashId = CustomTime::getUnixTimeMilliseconds();
+-        
+-        // First, publish crash info metadata
+-        SpiRamAllocator allocator;
+-        JsonDocument docInfo(&allocator);
+-        docInfo["unixTime"] = crashId; // Use same timestamp as crash ID
+-        docInfo["crashId"] = crashId;
+-        docInfo["messageType"] = "crashInfo";
+-        
+-        SpiRamAllocator allocatorCrashInfo;
+-        JsonDocument docCoreDump(&allocatorCrashInfo);
+-        CrashMonitor::getCoreDumpInfoJson(docCoreDump);
+-        docInfo["crashInfo"] = docCoreDump;
+-
+-        if (!_publishJsonStreaming(docInfo, _mqttTopicCrash)) {
+-            LOG_ERROR("Failed to publish crash info metadata");
+-            return false;
+-        }
+-        LOG_DEBUG("Crash info metadata published successfully with crash ID: %llu", crashId);
+-
+-        // Then, send each core dump chunk as a separate message
+-        size_t coreDumpSize = CrashMonitor::getCoreDumpSize();
+-        LOG_DEBUG("Core dump size to send via MQTT: %zu bytes", coreDumpSize);
+-        size_t offset = 0;
+-        uint32_t chunkIndex = 0;
+-        uint32_t totalChunks = (coreDumpSize + CORE_DUMP_CHUNK_SIZE - 1) / CORE_DUMP_CHUNK_SIZE; // Calculate total chunks
+-
+-        while (offset < coreDumpSize) {
+-            size_t thisChunkSize = (coreDumpSize - offset) < CORE_DUMP_CHUNK_SIZE ? (coreDumpSize - offset) : CORE_DUMP_CHUNK_SIZE;
+-
+-            SpiRamAllocator allocatorChunk;
+-            JsonDocument docChunk(&allocatorChunk);
+-            docChunk["unixTime"] = CustomTime::getUnixTimeMilliseconds();
+-            docChunk["crashId"] = crashId; // Same crash ID for all chunks
+-            docChunk["messageType"] = "crashChunk";
+-            docChunk["chunkIndex"] = chunkIndex;
+-            docChunk["totalChunks"] = totalChunks;
+-
+-            SpiRamAllocator allocatorCoreDumpChunk;
+-            JsonDocument docJsonCoreDumpChunk(&allocatorCoreDumpChunk);
+-            if (!CrashMonitor::getCoreDumpChunkJson(docJsonCoreDumpChunk, offset, thisChunkSize)) {
+-                LOG_ERROR("Failed to get core dump chunk at offset %zu", offset);
+-                return false;
+-            }
+-            
+-            // Copy chunk data directly into the message
+-            docChunk["chunk"] = docJsonCoreDumpChunk;
+-            
+-            if (!_publishJsonStreaming(docChunk, _mqttTopicCrash)) {
+-                LOG_ERROR("Failed to publish crash chunk %u/%u at offset %zu", chunkIndex + 1, totalChunks, offset);
+-                return false;
+-            }
+-            
+-            LOG_DEBUG("Published crash chunk %u/%u (crash ID: %llu, offset %zu, size %zu bytes)", chunkIndex + 1, totalChunks, crashId, offset, thisChunkSize);
+-            
+-            offset += thisChunkSize;
+-            chunkIndex++;
+-        }
+-
+-        // Publish a final message to indicate completion
+-        SpiRamAllocator allocatorFinal;
+-        JsonDocument docFinal(&allocatorFinal);
+-        docFinal["unixTime"] = CustomTime::getUnixTimeMilliseconds();
+-        docFinal["crashId"] = crashId;
+-        docFinal["messageType"] = "crashComplete";
+-
+-        if (!_publishJsonStreaming(docFinal, _mqttTopicCrash)) {
+-            LOG_ERROR("Failed to publish crash completion message");
+-            return false;
+-        }
+-
+-        _publishMqtt.crash = false;
+-        
+-        // Clear core dump after successful transmission
+-        if (CrashMonitor::hasCoreDump()) {
+-            #ifndef ENV_DEV // In dev environment we keep the core dump for testing purposes, and eventually delete via API
+-            CrashMonitor::clearCoreDump();
+-            LOG_INFO("Core dump cleared after successful MQTT transmission");
+-            #else
+-            LOG_DEBUG("Core dump will not be cleared in DEV environment for testing purposes");
+-            #endif
+-        }
+-        
+-        LOG_DEBUG("All crash data published successfully: %u chunks sent for crash ID %llu", totalChunks, crashId);
+-        return true;
+-    }
+-
+-    static bool _publishOtaJobsRequestJson() {
+-        SpiRamAllocator allocator;
+-        JsonDocument doc(&allocator); // This could be empty, but we send the time anyway
+-        doc["unixTime"] = CustomTime::getUnixTimeMilliseconds();
+-
+-        char topic[MQTT_TOPIC_BUFFER_SIZE];
+-        _constructMqttTopicReservedThings("jobs/get", topic, sizeof(topic));
+-
+-        if (!_publishJsonStreaming(doc, topic)) {
+-            LOG_ERROR("Failed to publish OTA request");
+-            return false;
+-        }
+-
+-        LOG_DEBUG("OTA request published successfully");
+-        return true;
+-    }
+-
+-    static void _publishOtaJobDetail(const char* jobId) {
+-        char jobTopic[MQTT_TOPIC_BUFFER_SIZE];
+-        snprintf(jobTopic, sizeof(jobTopic), "jobs/%s/get", jobId);
+-
+-        char fullTopic[MQTT_TOPIC_BUFFER_SIZE];
+-        _constructMqttTopicReservedThings(jobTopic, fullTopic, sizeof(fullTopic));
+-
+-        SpiRamAllocator allocator;
+-        JsonDocument doc(&allocator); // This could be empty, but we send the time anyway
+-        doc["unixTime"] = CustomTime::getUnixTimeMilliseconds();
+-        
+-        if (_publishJsonStreaming(doc, fullTopic)) {
+-            LOG_DEBUG("Requested job details for: %s", jobId);
+-        } else {
+-            LOG_ERROR("Failed to request job details for: %s", jobId);
+-        }
+-    }
+-
+-    // Certificates management
+-    // =======================
+-
+-    static void _readEncryptedPreferences(const char* preferenceKey, const char* presharedEncryptionKey, char* decryptedData, size_t decryptedDataSize) {
+-        if (preferenceKey == nullptr || presharedEncryptionKey == nullptr || decryptedData == nullptr || decryptedDataSize == 0) {
+-            if (decryptedData != nullptr && decryptedDataSize > 0) decryptedData[0] = '\0';
+-            return;
+-        }
+-
+-        Preferences preferences;
+-        if (!preferences.begin(PREFERENCES_NAMESPACE_CERTIFICATES, true)) {
+-            LOG_ERROR("Failed to open preferences");
+-            if (decryptedData != nullptr && decryptedDataSize > 0) decryptedData[0] = '\0';
+-            return;
+-        }
+-
+-        // Avoid NOT_FOUND spam by checking key existence first
+-        if (!preferences.isKey(preferenceKey)) {
+-            preferences.end();
+-            if (decryptedData != nullptr && decryptedDataSize > 0) decryptedData[0] = '\0';
+-            return;
+-        }
+-
+-        char *encryptedData = (char*)ps_malloc(CERTIFICATE_BUFFER_SIZE);
+-        if (!encryptedData) {
+-            LOG_ERROR("Failed to allocate encrypted data buffer in PSRAM");
+-            preferences.end();
+-            return;
+-        }
+-        
+-        memset(encryptedData, 0, CERTIFICATE_BUFFER_SIZE); // Clear before setting
+-        preferences.getString(preferenceKey, encryptedData, CERTIFICATE_BUFFER_SIZE);
+-        preferences.end();
+-
+-        if (strlen(encryptedData) == 0) {
+-            LOG_DEBUG("No encrypted data found for key %s", preferenceKey);
+-            free(encryptedData);
+-            return;
+-        }
+-
+-        // Use GCM decrypt with SHA256(preshared||DEVICE_ID)
+-        _decryptData(encryptedData, presharedEncryptionKey, decryptedData, decryptedDataSize);
+-        free(encryptedData);
+-    }
+-
+-    static bool _isDeviceCertificatesPresent() {
+-        Preferences preferences;
+-
+-        if (!preferences.begin(PREFERENCES_NAMESPACE_CERTIFICATES, true)) {
+-            return false;
+-        }
+-
+-        // Avoid NOT_FOUND spam by checking key presence only
+-        bool deviceCertExists = preferences.isKey(PREFS_KEY_CERTIFICATE);
+-        bool privateKeyExists = preferences.isKey(PREFS_KEY_PRIVATE_KEY);
+-        preferences.end();
+-        
+-        return deviceCertExists && privateKeyExists;
+-    }
+-
+-    static void _clearCertificates() {
+-        Preferences preferences;
+-        
+-        preferences.begin(PREFERENCES_NAMESPACE_CERTIFICATES, false);
+-        preferences.clear();
+-        preferences.end();
+-        
+-        LOG_INFO("Certificates for cloud services cleared");
+-    }
+-
+-    static void _deriveKey_SHA256(const char* presharedKey, const char* deviceId, uint8_t outKey32[32]) {
+-        mbedtls_sha256_context sha;
+-        mbedtls_sha256_init(&sha);
+-        mbedtls_sha256_starts(&sha, 0);
+-        mbedtls_sha256_update(&sha, reinterpret_cast<const unsigned char*>(presharedKey), strlen(presharedKey));
+-        mbedtls_sha256_update(&sha, reinterpret_cast<const unsigned char*>(deviceId), strlen(deviceId));
+-        mbedtls_sha256_finish(&sha, outKey32);
+-        mbedtls_sha256_free(&sha);
+-    }
+-
+-    void _decryptData(const char* encryptedDataBase64, const char* presharedKey, char* decryptedData, size_t decryptedDataSize) {
+-        if (encryptedDataBase64 == nullptr || presharedKey == nullptr || decryptedData == nullptr || decryptedDataSize == 0) {
+-            if (decryptedData != nullptr && decryptedDataSize > 0) decryptedData[0] = '\0';
+-            LOG_WARNING("Invalid parameters for decryption");
+-            return;
+-        }
+-
+-        size_t inputLength = strlen(encryptedDataBase64);
+-        if (inputLength == 0) {
+-            if (decryptedData != nullptr && decryptedDataSize > 0) decryptedData[0] = '\0';
+-            return;
+-        }
+-
+-        // Base64 decode
+-        uint8_t *decoded = (uint8_t*)ps_malloc(CERTIFICATE_BUFFER_SIZE);
+-        if (!decoded) {
+-            LOG_ERROR("Failed to allocate decoded buffer in PSRAM");
+-            if (decryptedData != nullptr && decryptedDataSize > 0) decryptedData[0] = '\0';
+-            return;
+-        }
+-        
+-        size_t decodedLen = 0;
+-        int ret = mbedtls_base64_decode(decoded, CERTIFICATE_BUFFER_SIZE, &decodedLen,
+-                                        reinterpret_cast<const unsigned char*>(encryptedDataBase64), inputLength);
+-        if (ret != 0 || decodedLen < (12 + 16)) { // must at least contain IV + TAG
+-            if (decryptedData != nullptr && decryptedDataSize > 0) decryptedData[0] = '\0';
+-            LOG_ERROR("Failed to decode base64 or data too short (%u)", (unsigned)decodedLen);
+-            free(decoded);
+-            return;
+-        }
+-
+-        const size_t IV_LEN = 12;
+-        const size_t TAG_LEN = 16;
+-        const uint8_t* iv  = decoded;
+-        const uint8_t* tag = decoded + decodedLen - TAG_LEN;
+-        const uint8_t* ct  = decoded + IV_LEN;
+-        size_t ctLen = decodedLen - IV_LEN - TAG_LEN;
+-
+-        uint8_t key[32];
+-        _deriveKey_SHA256(presharedKey, DEVICE_ID, key);
+-
+-        mbedtls_gcm_context gcm;
+-        mbedtls_gcm_init(&gcm);
+-        if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, 256) != 0) {
+-            if (decryptedData != nullptr && decryptedDataSize > 0) decryptedData[0] = '\0';
+-            mbedtls_gcm_free(&gcm);
+-            memset(key, 0, sizeof(key));
+-            free(decoded);
+-            LOG_ERROR("Failed to set AES-GCM key");
+-            return;
+-        }
+-
+-        // Decrypt+auth
+-        int dec = mbedtls_gcm_auth_decrypt(&gcm,
+-                                           ctLen,
+-                                           iv, IV_LEN,
+-                                           nullptr, 0, // AAD (none)
+-                                           tag, TAG_LEN,
+-                                           ct,
+-                                           reinterpret_cast<uint8_t*>(decryptedData));
+-        mbedtls_gcm_free(&gcm);
+-        // wipe key
+-        memset(key, 0, sizeof(key));
+-
+-        if (dec != 0) {
+-            if (decryptedData != nullptr && decryptedDataSize > 0) decryptedData[0] = '\0';
+-            free(decoded);
+-            LOG_ERROR("AES-GCM auth decrypt failed (%d)", dec);
+-            return;
+-        }
+-
+-        // Ensure null termination (certificate is ASCII PEM)
+-        if (ctLen >= decryptedDataSize) ctLen = decryptedDataSize - 1;
+-        decryptedData[ctLen] = '\0';
+-        // Clear sensitive buffers
+-        memset(decoded, 0, CERTIFICATE_BUFFER_SIZE);
+-        free(decoded);
+-
+-        LOG_DEBUG("Decrypted data successfully");
+-    }
+-
+-    static bool _validateCertificateFormat(const char* cert, const char* certType) {
+-        if (!cert || strlen(cert) == 0) {
+-            LOG_ERROR("Certificate %s is empty or null", certType);
+-            return false;
+-        }
+-
+-        // Check for valid PEM format (either standard or RSA private key)
+-        bool hasValidHeader = strstr(cert, "-----BEGIN CERTIFICATE-----") != nullptr ||
+-                              strstr(cert, "-----BEGIN PRIVATE KEY-----") != nullptr ||
+-                              strstr(cert, "-----BEGIN RSA PRIVATE KEY-----") != nullptr;
+-
+-        if (!hasValidHeader) {
+-            LOG_ERROR("Certificate %s does not have valid PEM header", certType);
+-            return false;
+-        }
+-
+-        return true;
+-    }
+-
+-    // State machine management
+-    // ========================
+-
+-    static void _setState(MqttState newState) {
+-        if (_currentState != newState) {
+-            LOG_DEBUG("MQTT state transition: %s -> %s", _getMqttStateMachineName(_currentState), _getMqttStateMachineName(newState));
+-            _currentState = newState;
+-        }
+-    }
+-
+-    static void _handleIdleState() {
+-        if (_isDeviceCertificatesPresent()) {
+-            _setState(MqttState::SETTING_UP_CERTIFICATES);
+-        } else {
+-            _setState(MqttState::CLAIMING_CERTIFICATES);
+-        }
+-    }
+-
+-    static void _handleClaimingState() {
+-        if (_claimProcess()) _setState(MqttState::SETTING_UP_CERTIFICATES);
+-        else _setState(MqttState::IDLE); // Reset to idle if claiming failed
+-    }
+-
+-    static void _handleSettingUpCertificatesState() {
+-        if (_setupMqttWithDeviceCertificates()) {
+-            _setState(MqttState::CONNECTING);
+-        } else {
+-            _setState(MqttState::IDLE);
+-        }
+-    }
+-
+-    static void _handleConnectingState() {
+-        if (!CustomWifi::isFullyConnected()) return; // Fail fast if no WiFi/internet
+-
+-        if (_clientMqtt.connected()) {
+-            _setState(MqttState::CONNECTED);
+-            return;
+-        }
+-        
+-        // Wait for time sync before attempting connection to avoid LWIP lock conflicts
+-        if (!CustomTime::isTimeSynched()) {
+-            static uint64_t lastTimeSyncWarning = 0;
+-            if (millis64() - lastTimeSyncWarning > 10000) {
+-                LOG_DEBUG("Waiting for time sync before MQTT connection");
+-                lastTimeSyncWarning = millis64();
+-            }
+-            delay(1000);
+-            return;
+-        }
+-        
+-        if (millis64() >= _nextMqttConnectionAttemptMillis) {
+-            // Small delay to allow LWIP/SNTP operations to complete
+-            delay(100);
+-            
+-            if (CustomWifi::isFullyConnected(true) && _connectMqtt() && _clientMqtt.connected()) { // Both internet, connect and check immediately after
+-                _setState(MqttState::CONNECTED);
+-            }
+-        }
+-    }
+-
+-    static void _handleConnectedState() {
+-        // MQTT connection check is sufficient - if TCP to AWS fails, we'll detect it here
+-        // Use vars explicitly here so later in the logs they have the same exact values
+-        bool wifiOk = CustomWifi::isFullyConnected();
+-        bool mqttConnected = _clientMqtt.connected();
+-        bool mqttLoopOk = _clientMqtt.loop(); // Also process incoming messages with loop()
+-
+-        if (!wifiOk || !mqttConnected || !mqttLoopOk) {
+-            LOG_DEBUG(
+-                "MQTT disconnected, transitioning to connecting state (wifi: %d, connected: %d, loop: %d)", 
+-                wifiOk, mqttConnected, mqttLoopOk
+-            );
+-            statistics.mqttConnectionErrors++;
+-            _setState(MqttState::CONNECTING);
+-            return;
+-        }
+-
+-        // Process queues and publishing
+-        _processLogQueue();
+-        _checkIfPublishMeterNeeded();
+-        _checkIfPublishSystemDynamicNeeded();
+-        _checkIfPublishStatisticsNeeded();
+-        _checkPublishMqtt();
+-    }
+-
+-    // Utilities
+-    // =========
+-
+-    static const char* _getMqttStateReason(int32_t state)
+-    {
+-        // Full description of the MQTT state codes
+-        // -4 : MQTT_CONNECTION_TIMEOUT - the server didn't respond within the keepalive time
+-        // -3 : MQTT_CONNECTION_LOST - the network connection was broken
+-        // -2 : MQTT_CONNECT_FAILED - the network connection failed
+-        // -1 : MQTT_DISCONNECTED - the client is disconnected cleanly
+-        // 0 : MQTT_CONNECTED - the client is connected
+-        // 1 : MQTT_CONNECT_BAD_PROTOCOL - the server doesn't support the requested version of MQTT
+-        // 2 : MQTT_CONNECT_BAD_CLIENT_ID - the server rejected the client identifier
+-        // 3 : MQTT_CONNECT_UNAVAILABLE - the server was unable to accept the connection
+-        // 4 : MQTT_CONNECT_BAD_CREDENTIALS - the username/password were rejected
+-        // 5 : MQTT_CONNECT_UNAUTHORIZED - the client was not authorized to connect
+-
+-        switch (state)
+-        {
+-            case -4: return "MQTT_CONNECTION_TIMEOUT";
+-            case -3: return "MQTT_CONNECTION_LOST";
+-            case -2: return "MQTT_CONNECT_FAILED";
+-            case -1: return "MQTT_DISCONNECTED";
+-            case 0: return "MQTT_CONNECTED";
+-            case 1: return "MQTT_CONNECT_BAD_PROTOCOL";
+-            case 2: return "MQTT_CONNECT_BAD_CLIENT_ID";
+-            case 3: return "MQTT_CONNECT_UNAVAILABLE";
+-            case 4: return "MQTT_CONNECT_BAD_CREDENTIALS";
+-            case 5: return "MQTT_CONNECT_UNAUTHORIZED";
+-            default: return "Unknown MQTT state";
+-        }
+-    }
+-
+-    static const char* _getMqttStateMachineName(MqttState state)
+-    {
+-        switch (state)
+-        {
+-            case MqttState::IDLE: return "IDLE";
+-            case MqttState::CLAIMING_CERTIFICATES: return "CLAIMING_CERTIFICATES";
+-            case MqttState::SETTING_UP_CERTIFICATES: return "SETTING_UP_CERTIFICATES";
+-            case MqttState::CONNECTING: return "CONNECTING";
+-            case MqttState::CONNECTED: return "CONNECTED";
+-            default: return "Unknown";
+-        }
+-    }
+-
+-    static void _sha256ToHex(const uint8_t sha256[32], char hexOut[65]) {
+-        for (int i = 0; i < 32; i++) {
+-            snprintf(&hexOut[i*2], 3, "%02x", sha256[i]);
+-        }
+-        hexOut[64] = '\0';
+-    }
+-
+-    bool extractHost(const char* url, char* buffer, size_t bufferSize) {
+-        if (!url || !buffer || bufferSize == 0) return false;
+-
+-        const char* start = strstr(url, "://");
+-        if (!start) return false;
+-        start += 3; // skip "://"
+-
+-        const char* end = strchr(start, '/');
+-        if (!end) {
+-            // No slash after host, take entire remaining string
+-            end = url + strlen(url);
+-        }
+-
+-        size_t length = end - start;
+-        if (length + 1 > bufferSize) return false; // not enough space
+-
+-        snprintf(buffer, bufferSize, "%.*s", (int)length, start);
+-        return true;
+-    }
+-
+-    // OTA validation functions
+-    // ========================
+-
+-    static void _clearOtaPendingState() {
+-        Preferences prefs;
+-        if (!prefs.begin(PREFERENCES_NAMESPACE_MQTT, false)) {
+-            LOG_ERROR("Failed to clear OTA pending state");
+-            return;
+-        }
+-        prefs.remove(MQTT_PREFERENCES_OTA_PENDING_KEY);
+-        prefs.remove(MQTT_PREFERENCES_OTA_JOB_ID_KEY);
+-        prefs.remove(MQTT_PREFERENCES_OTA_EXPECTED_SHA256_KEY);
+-        prefs.end();
+-    }
+-
+-    static void _publishOtaStatus(const char* jobId, const char* status, const char* reason) {
+-        if (!jobId || !status || !reason) return;
+-
+-        char partialTopic[MQTT_TOPIC_BUFFER_SIZE];
+-        snprintf(partialTopic, sizeof(partialTopic), "jobs/%s/update", jobId);
+-
+-        char fullTopic[MQTT_TOPIC_BUFFER_SIZE];
+-        _constructMqttTopicReservedThings(partialTopic, fullTopic, sizeof(fullTopic));
+-
+-        SpiRamAllocator allocator;
+-        JsonDocument doc(&allocator);
+-        doc["status"] = status;
+-        doc["statusDetails"]["reason"] = reason;
+-
+-        if (_publishJsonStreaming(doc, fullTopic)) {
+-            LOG_DEBUG("Published OTA status '%s' for job %s", status, jobId);
+-        } else {
+-            LOG_ERROR("Failed to publish OTA status '%s' for job %s", status, jobId);
+-        }
+-    }
+-
+-    static void _checkPendingOtaValidation() {
+-        Preferences prefs;
+-        if (!prefs.begin(PREFERENCES_NAMESPACE_MQTT, true)) {
+-            LOG_ERROR("Failed to open preferences for OTA validation check");
+-            return;
+-        }
+-
+-        bool otaPending = prefs.getBool(MQTT_PREFERENCES_OTA_PENDING_KEY, false);
+-        char jobId[NAME_BUFFER_SIZE];
+-        memset(jobId, 0, sizeof(jobId));
+-        prefs.getString(MQTT_PREFERENCES_OTA_JOB_ID_KEY, jobId, sizeof(jobId));
+-        prefs.end();
+-
+-        if (!otaPending || strlen(jobId) == 0) {
+-            LOG_DEBUG("No pending OTA validation");
+-            return;
+-        }
+-
+-        LOG_INFO("Detected pending OTA validation for job %s", jobId);
+-        
+-        // Copy job ID to global variable for validation task
+-        snprintf(_otaCurrentJobId, sizeof(_otaCurrentJobId), "%s", jobId);
+-
+-        // Create validation task to monitor stability
+-        LOG_DEBUG("Starting OTA validation task with %d bytes stack in internal RAM", OTA_VALIDATION_TASK_STACK_SIZE);
+-        
+-        BaseType_t result = xTaskCreate(
+-            _otaValidationTask,
+-            OTA_VALIDATION_TASK_NAME,
+-            OTA_VALIDATION_TASK_STACK_SIZE,
+-            nullptr,
+-            OTA_VALIDATION_TASK_PRIORITY,
+-            &_otaValidationTaskHandle);
+-
+-        if (result != pdPASS) {
+-            LOG_ERROR("Failed to create OTA validation task");
+-            _otaValidationTaskHandle = nullptr;
+-            _clearOtaPendingState();
+-        }
+-    }
+-
+-    static void _otaValidationTask(void* parameter) {
+-        LOG_INFO("OTA validation task started - monitoring stability for %d seconds", OTA_VALIDATION_TIMEOUT / 1000);
+-        
+-        uint64_t validationStartTime = millis64();
+-        const esp_partition_t* boot_partition = esp_ota_get_boot_partition();
+-        
+-        if (!boot_partition) {
+-            LOG_ERROR("Failed to get boot partition for OTA validation");
+-            _clearOtaPendingState();
+-            _otaValidationTaskHandle = nullptr;
+-            vTaskDelete(nullptr);
+-            return;
+-        }
+-
+-        // Monitor for stability period (here we just wait, rollback will occur automatically on failure)
+-        while (millis64() - validationStartTime < OTA_VALIDATION_TIMEOUT) {
+-            LOG_DEBUG("OTA validation in progress - %llu ms remaining", OTA_VALIDATION_TIMEOUT + validationStartTime - millis64());
+-            delay(OTA_VALIDATION_CHECK_INTERVAL);
+-        }
+-
+-        // If we reached here, the firmware is stable - verify SHA256 before marking as valid
+-        Preferences prefs;
+-        if (!prefs.begin(PREFERENCES_NAMESPACE_MQTT, true)) {
+-            LOG_ERROR("Failed to open preferences for SHA256 validation");
+-            _clearOtaPendingState();
+-            _otaValidationTaskHandle = nullptr;
+-            vTaskDelete(nullptr);
+-            return;
+-        }
+-        
+-        char expectedSHA256[65];
+-        memset(expectedSHA256, 0, sizeof(expectedSHA256));
+-        prefs.getString(MQTT_PREFERENCES_OTA_EXPECTED_SHA256_KEY, expectedSHA256, sizeof(expectedSHA256));
+-        prefs.end();
+-        
+-        if (strlen(expectedSHA256) != 64) {
+-            LOG_ERROR("Invalid expected SHA256 in preferences (length: %d)", strlen(expectedSHA256));
+-            _clearOtaPendingState();
+-            _otaValidationTaskHandle = nullptr;
+-            vTaskDelete(nullptr);
+-            return;
+-        }
+-        
+-        // Get current running partition's SHA256
+-        esp_app_desc_t current_app_desc;
+-        esp_err_t err = esp_ota_get_partition_description(boot_partition, &current_app_desc);
+-        if (err != ESP_OK) {
+-            LOG_ERROR("Failed to get current partition description: %s", esp_err_to_name(err));
+-            _clearOtaPendingState();
+-            _otaValidationTaskHandle = nullptr;
+-            vTaskDelete(nullptr);
+-            return;
+-        }
+-        
+-        // Convert current SHA256 to hex string
+-        char currentSHA256[65];
+-        _sha256ToHex(current_app_desc.app_elf_sha256, currentSHA256);
+-        
+-        // Compare SHA256 hashes
+-        if (strcmp(expectedSHA256, currentSHA256) != 0) {
+-            LOG_ERROR("OTA validation failed - SHA256 mismatch (expected: %s, current: %s) - firmware rolled back", expectedSHA256, currentSHA256);
+-            _publishOtaStatus(_otaCurrentJobId, "FAILED", "sha256_mismatch_firmware_rollback");
+-            _clearOtaPendingState();
+-            _otaValidationTaskHandle = nullptr;
+-            vTaskDelete(nullptr);
+-            return;
+-        }
+-        
+-        LOG_INFO("OTA validation successful - SHA256 verified: %s", currentSHA256);
+-        _publishOtaStatus(_otaCurrentJobId, "SUCCEEDED", "validated after successful boot and stability period");
+-        _clearOtaPendingState();
+-        LOG_INFO("OTA update completed and validated successfully");
+-
+-        _otaValidationTaskHandle = nullptr;
+-        vTaskDelete(nullptr);
+-    }
+-}
+-#endif
+\ No newline at end of file
+diff --git a/source/src/utils.cpp b/source/src/utils.cpp
+index a73d726..6c30d09 100644
+--- a/source/src/utils.cpp
++++ b/source/src/utils.cpp
+@@ -160,10 +160,6 @@ void populateSystemDynamicInfo(SystemDynamicInfo& info) {
+     snprintf(info.wifiMacAddress, sizeof(info.wifiMacAddress), "%s", WiFi.macAddress().c_str()); // MAC is available even when disconnected
+ 
+     // Tasks
+-    #ifdef HAS_SECRETS
+-    info.mqttTaskInfo = Mqtt::getMqttTaskInfo();
+-    info.mqttOtaTaskInfo = Mqtt::getMqttOtaTaskInfo();
+-    #endif
+     info.customMqttTaskInfo = CustomMqtt::getTaskInfo();
+     info.customServerHealthCheckTaskInfo = CustomServer::getHealthCheckTaskInfo();
+     info.customServerOtaTimeoutTaskInfo = CustomServer::getOtaTimeoutTaskInfo();
+@@ -571,9 +567,6 @@ static void _restartTask(void* parameter) {
+     CustomServer::stop();
+     Ade7953::stop();
+     ModbusTcp::stop();
+-    #ifdef HAS_SECRETS
+-    Mqtt::stop();
+-    #endif
+     LOG_DEBUG("Services stopped");
+ 
+     // 3. Close log file (if this blocks, failsafe timer will restart us)
