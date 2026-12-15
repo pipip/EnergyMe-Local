@@ -12,8 +12,8 @@ class EnergyMeAPI {
             'Content-Type': 'application/json',
             'Connection': 'close'  // Prevent keep-alive to reduce ESP32 load
         };
-        this.getTimeoutMs = 5000;
-        this.otherTimeoutMs = 10000;
+        this.getTimeoutMs = 30000; // long enough to type credentials into the browser login popup
+        this.otherTimeoutMs = 30000;
         this.longTimeoutMs = 30000; // For operations that may take longer (e.g. backups)
     }
 
@@ -315,13 +315,6 @@ class EnergyMeAPI {
     }
 
     /**
-     * Get firmware update info
-     */
-    async getFirmwareUpdateInfo() {
-        return this.get('firmware/update-info');
-    }
-
-    /**
      * Get crash info
      */
     async getCrashInfo() {
@@ -435,13 +428,6 @@ class EnergyMeAPI {
     }
 
     /**
-     * Get system secrets status
-     */
-    async getSystemSecrets() {
-        return this.get('system/secrets');
-    }
-
-    /**
      * Get logs
      */
     async getLogs() {
@@ -467,20 +453,6 @@ class EnergyMeAPI {
      */
     async resetCustomMqttConfig() {
         return this.post('custom-mqtt/config/reset');
-    }
-
-    /**
-     * Get MQTT cloud services status
-     */
-    async getMqttCloudServices() {
-        return this.get('mqtt/cloud-services');
-    }
-
-    /**
-     * Set MQTT cloud services status
-     */
-    async setMqttCloudServices(enabled) {
-        return this.put('mqtt/cloud-services', { enabled });
     }
 
     /**

@@ -19,7 +19,6 @@ namespace CustomLog
     static TaskHandle_t _udpTaskHandle = NULL;
     static bool _udpTaskShouldRun = false;
 
-    static void _callbackMqtt(const LogEntry& entry);
     static void _callbackUdp(const LogEntry& entry);
     static int _espLogVprintf(const char* format, va_list args);
 
@@ -124,7 +123,6 @@ namespace CustomLog
     void callbackMultiple(const LogEntry& entry)
     {
         _callbackUdp(entry);
-        _callbackMqtt(entry);
     }
 
     static int _espLogVprintf(const char* format, va_list args) {
@@ -173,13 +171,6 @@ namespace CustomLog
 
         Serial.printf("[DEBUG] UDP log queue initialized with PSRAM buffer (%d bytes) | Free PSRAM: %d bytes\n", realQueueSize, heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
         return true;
-    }
-
-    static void _callbackMqtt(const LogEntry& entry)
-    {
-        #ifdef HAS_SECRETS
-        Mqtt::pushLog(entry);
-        #endif
     }
 
     static void _callbackUdp(const LogEntry& entry)

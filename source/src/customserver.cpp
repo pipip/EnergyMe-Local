@@ -88,11 +88,6 @@ namespace CustomServer
     static void _serveOtaUploadEndpoint();
     static void _serveOtaStatusEndpoint();
     static void _serveOtaRollbackEndpoint();
-    #ifndef HAS_SECRETS
-    static bool _fetchGitHubReleaseInfo(JsonDocument &doc);
-    static int _compareVersions(const char* current, const char* available);
-    #endif
-    static void _serveFirmwareStatusEndpoint();
     static void _handleOtaUploadComplete(AsyncWebServerRequest *request);
     static void _handleOtaUploadData(AsyncWebServerRequest *request, const String& filename, 
                                    size_t index, uint8_t *data, size_t len, bool final);
@@ -947,7 +942,6 @@ namespace CustomServer
         _serveOtaUploadEndpoint();
         _serveOtaStatusEndpoint();
         _serveOtaRollbackEndpoint();
-        _serveFirmwareStatusEndpoint();
     }
 
     static void _serveOtaUploadEndpoint()
@@ -1291,172 +1285,6 @@ namespace CustomServer
         });
     }
 
-    #ifndef HAS_SECRETS
-    static bool _fetchGitHubReleaseInfo(JsonDocument &doc) // Used only if no secrets are compiled
-    {
-        // Check internet connectivity before attempting API call
-        if (!CustomWifi::isFullyConnected(true)) {
-            LOG_DEBUG("Cannot fetch GitHub release info: no internet connectivity");
-            return false;
-        }
-
-        // Fetch the lightweight tags list instead of the full releases array.
-        // The releases endpoint returns a large payload that the TLS stack
-        // truncates, causing ArduinoJson "IncompleteInput". The tags endpoint
-        // is tiny (~13 entries) and only carries a "name" per tag. For legacy
-        // we only ever offer the latest v1.X release, and since there is no
-        // GitHub endpoint for "latest of a given major" we discover the newest
-        // v1.x tag here and construct the download/changelog URLs deterministically.
-        // Trade-off vs the old releases-based code: tags carry no prerelease flag
-        // and no asset list, so this offers any v1.x X.Y.Z tag and assumes the
-        // _nosecrets.bin asset exists. Accepted for legacy: all v1.x releases are
-        // stable and always ship that asset (the v1.x line is frozen).
-        HTTPClient http;
-        http.begin(GITHUB_API_TAGS_URL);
-        http.addHeader("User-Agent", "EnergyMe-Home-ESP32");
-        http.addHeader("Accept", "application/vnd.github.v3+json");
-
-        int httpCode = http.GET();
-
-        if (httpCode != HTTP_CODE_OK) {
-            LOG_WARNING("GitHub API request failed with code: %d", httpCode);
-            http.end();
-            return false;
-        }
-
-        String response = http.getString();
-        http.end();
-
-        // Parse as array, keeping only the "name" field of each element to stay
-        // lean and robust against any extra fields in the tag objects.
-        SpiRamAllocator allocator;
-        JsonDocument filter(&allocator);
-        filter[0]["name"] = true;
-
-        JsonDocument listDoc(&allocator);
-        DeserializationError error = deserializeJson(listDoc, response, DeserializationOption::Filter(filter));
-        if (error) {
-            LOG_WARNING("Failed to parse GitHub API response: %s", error.c_str());
-            return false;
-        }
-
-        if (!listDoc.is<JsonArray>()) {
-            LOG_WARNING("Unexpected GitHub API response: expected array");
-            return false;
-        }
-
-        // Parse the current firmware's major version (e.g. "1" -> 1)
-        int currentMajor = atoi(FIRMWARE_BUILD_VERSION_MAJOR);
-
-        // Scan ALL tags and track the highest v1.x semver. Tag ordering from the
-        // tags endpoint is not guaranteed, so we cannot assume the first match is
-        // newest. We require a full X.Y.Z parse that consumes the whole string,
-        // rejecting suffixes like "1.2.3-rc1" or non-semver tags.
-        int bestMajor = -1, bestMinor = -1, bestPatch = -1;
-        bool found = false;
-        for (JsonObject tagObj : listDoc.as<JsonArray>()) {
-            const char* name = tagObj["name"];
-            if (!name) continue;
-            // Strip leading 'v' if present
-            const char* nameStr = (name[0] == 'v') ? name + 1 : name;
-            int major = 0, minor = 0, patch = 0;
-            int consumed = 0;
-            // Require exact "X.Y.Z" with no suffix (e.g. reject "1.2.3-rc1")
-            if (sscanf(nameStr, "%d.%d.%d%n", &major, &minor, &patch, &consumed) != 3) continue;
-            if (nameStr[consumed] != '\0') continue;
-            if (major != currentMajor) continue;
-
-            // Keep the highest version among matches
-            if (!found ||
-                major > bestMajor ||
-                (major == bestMajor && minor > bestMinor) ||
-                (major == bestMajor && minor == bestMinor && patch > bestPatch)) {
-                bestMajor = major;
-                bestMinor = minor;
-                bestPatch = patch;
-                found = true;
-            }
-        }
-
-        if (!found) {
-            LOG_WARNING("No GitHub tag found matching major version %d", currentMajor);
-            return false;
-        }
-
-        // Build the normalized "X.Y.Z" version and construct the asset/changelog
-        // URLs deterministically from the consistent v1.x naming convention.
-        char normalizedVersion[VERSION_BUFFER_SIZE];
-        snprintf(normalizedVersion, sizeof(normalizedVersion), "%d.%d.%d", bestMajor, bestMinor, bestPatch);
-
-        char updateUrl[FULL_URL_BUFFER_SIZE];
-        snprintf(updateUrl, sizeof(updateUrl), GITHUB_DOWNLOAD_URL_PATTERN, normalizedVersion, normalizedVersion);
-
-        char changelogUrl[URL_BUFFER_SIZE];
-        snprintf(changelogUrl, sizeof(changelogUrl), GITHUB_CHANGELOG_URL_PATTERN, normalizedVersion);
-
-        // Populate the output document. releaseDate is not available from the
-        // tags endpoint, so it is omitted; the frontend falls back to buildDate.
-        doc["availableVersion"] = normalizedVersion;
-        doc["updateUrl"] = updateUrl;
-        doc["changelogUrl"] = changelogUrl;
-
-        // Compare versions to determine if update is available
-        doc["isLatest"] = _compareVersions(FIRMWARE_BUILD_VERSION, normalizedVersion) >= 0;
-
-        LOG_DEBUG("GitHub release info fetched (major=%d): version=%s, isLatest=%s",
-                  currentMajor, normalizedVersion, doc["isLatest"].as<bool>() ? "true" : "false");
-
-        return true;
-    }
-
-    static int _compareVersions(const char* current, const char* available)
-    {
-        // Parse version strings (assuming semantic versioning: x.y.z)
-        int currentMajor = 0, currentMinor = 0, currentPatch = 0;
-        int availableMajor = 0, availableMinor = 0, availablePatch = 0;
-        
-        // Remove 'v' prefix if present
-        const char* currentStr = (current[0] == 'v') ? current + 1 : current;
-        const char* availableStr = (available[0] == 'v') ? available + 1 : available;
-        
-        sscanf(currentStr, "%d.%d.%d", &currentMajor, &currentMinor, &currentPatch);
-        sscanf(availableStr, "%d.%d.%d", &availableMajor, &availableMinor, &availablePatch);
-        
-        // Compare versions
-        if (currentMajor != availableMajor) return currentMajor - availableMajor;
-        if (currentMinor != availableMinor) return currentMinor - availableMinor;
-        return currentPatch - availablePatch;
-    }
-    #endif
-
-    static void _serveFirmwareStatusEndpoint()
-    {
-        // Get firmware update information
-        server.on("/api/v1/firmware/update-info", HTTP_GET, [](AsyncWebServerRequest *request)
-                  {
-            SpiRamAllocator allocator;
-            JsonDocument doc(&allocator);
-            
-            // Get current firmware info
-            doc["currentVersion"] = FIRMWARE_BUILD_VERSION;
-            doc["buildDate"] = FIRMWARE_BUILD_DATE;
-            doc["buildTime"] = FIRMWARE_BUILD_TIME;
-            
-            #ifdef HAS_SECRETS
-            doc["isLatest"] = true;
-            #else
-            // Fetch from GitHub API when no secrets are available
-            if (!_fetchGitHubReleaseInfo(doc)) {
-                // If GitHub fetch fails, just return current version info
-                doc["isLatest"] = true; // Assume latest if we can't check
-                LOG_WARNING("Failed to fetch GitHub release info, assuming current version is latest");
-            }
-            #endif
-
-            _sendJsonResponse(request, doc);
-        });
-    }
-
     // === SYSTEM MANAGEMENT ENDPOINTS ===
     static void _serveSystemEndpoints()
     {
@@ -1534,19 +1362,6 @@ namespace CustomServer
             } else {
                 _sendSuccessResponse(request, "Device is not in safe mode");
             } });
-
-        // Check if secrets exist
-        server.on("/api/v1/system/secrets", HTTP_GET, [](AsyncWebServerRequest *request)
-                  {
-            SpiRamAllocator allocator;
-            JsonDocument doc(&allocator);
-
-            #ifdef HAS_SECRETS // Like this it returns true or false, otherwise it returns 1 or 0
-            doc["hasSecrets"] = true;
-            #else
-            doc["hasSecrets"] = false;
-            #endif
-            _sendJsonResponse(request, doc); });
 
         // Get system time
         server.on("/api/v1/system/time", HTTP_GET, [](AsyncWebServerRequest *request)
@@ -2449,52 +2264,6 @@ namespace CustomServer
             LOG_DEBUG("Waveform data retrieved via API");
             _sendJsonResponse(request, doc);
         });
-
-        // Get cloud services status
-        server.on("/api/v1/mqtt/cloud-services", HTTP_GET, [](AsyncWebServerRequest *request)
-                  {
-            SpiRamAllocator allocator;
-            JsonDocument doc(&allocator);
-            
-            #ifdef HAS_SECRETS
-            doc["enabled"] = Mqtt::isCloudServicesEnabled();
-            #else
-            doc["enabled"] = false; // If no secrets, cloud services are not enabled
-            #endif
-
-            _sendJsonResponse(request, doc);
-        });
-
-        // Set cloud services status
-        static AsyncCallbackJsonWebHandler *setCloudServicesHandler = new AsyncCallbackJsonWebHandler(
-            "/api/v1/mqtt/cloud-services",
-            [](AsyncWebServerRequest *request, JsonVariant &json)
-            {
-                #ifdef HAS_SECRETS
-                if (!_validateRequest(request, "PUT", HTTP_MAX_CONTENT_LENGTH_MQTT_CLOUD_SERVICES)) return;
-                
-                SpiRamAllocator allocator;
-                JsonDocument doc(&allocator);
-                doc.set(json);
-                
-                // Validate JSON structure
-                if (!doc.is<JsonObject>() || !doc["enabled"].is<bool>())
-                {
-                    _sendErrorResponse(request, HTTP_CODE_BAD_REQUEST, "Invalid JSON structure. Expected: {\"enabled\": true/false}");
-                    return;
-                }
-                
-                bool enabled = doc["enabled"];
-                Mqtt::setCloudServicesEnabled(enabled);
-                
-                LOG_INFO("Cloud services %s via API", enabled ? "enabled" : "disabled");
-                _sendSuccessResponse(request, enabled ? "Cloud services enabled successfully" : "Cloud services disabled successfully");
-                #else
-                _sendErrorResponse(request, HTTP_CODE_FORBIDDEN, "Cloud services are not available without secrets");
-                return;
-                #endif
-            });
-        server.addHandler(setCloudServicesHandler);
     }
 
     // === INFLUXDB ENDPOINTS ===

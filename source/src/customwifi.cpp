@@ -55,11 +55,8 @@ namespace CustomWifi
   static void _cleanup();
   static void _startWifiTask();
   static void _stopWifiTask();
-  static bool _testConnectivity();
   static void _forceReconnectInternal();
   static bool _isPowerReset();
-  static void _sendOpenSourceTelemetry();
-  static bool _telemetrySent = false; // Ensures telemetry is sent only once per boot
 
   // Network configuration helpers
   static void _loadConfiguration();
@@ -128,7 +125,7 @@ namespace CustomWifi
     }
   }
 
-  bool isFullyConnected(bool requireInternet) // NOTE: as this can be quite "heavy", use it only where actually needed 
+  bool isFullyConnected()
   {
     // Check if WiFi is connected and has an IP address (it can happen that WiFi is connected but no IP assigned)
     if (!WiFi.isConnected() || WiFi.localIP() == IPAddress(0, 0, 0, 0)) return false;
@@ -137,13 +134,7 @@ namespace CustomWifi
     // This prevents DNS/UDP crashes when services try to connect too quickly
     if (_lastWifiConnectedMillis > 0 && (millis64() - _lastWifiConnectedMillis) < WIFI_LWIP_STABILIZATION_DELAY) return false;
 
-    if (requireInternet) return _testConnectivity();
     return true;
-  }
-
-  bool testConnectivity()
-  {
-    return _testConnectivity();
   }
 
   void forceReconnect()
@@ -509,8 +500,6 @@ namespace CustomWifi
     // Static-IP health (boot-fail backstop clear + DHCP auto-recovery) is serviced from the periodic
     // check in the task loop, not here: it must run past the early crash window and after the restart
     // gate's minimum uptime, and we never reconfigure the live netif (that races lwIP).
-
-    _sendOpenSourceTelemetry(); // Non-blocking short POST (guarded by compile-time flag)
   }
 
   static void _wifiConnectionTask(void *parameter)
@@ -542,6 +531,11 @@ namespace CustomWifi
       snprintf(_lastAttemptedSSID, sizeof(_lastAttemptedSSID), "%s", savedSSID.c_str());
     }
 
+    // Always join the strongest access point of the SSID (the default picks the first one found),
+    // scanning all channels even if that takes longer.
+    WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+    WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+
     // Register early event handler to capture disconnect reason during initial connection
     // This must be BEFORE autoConnect so we can capture why connection fails
     WiFi.onEvent(_onWiFiEventWithInfo);
@@ -551,13 +545,17 @@ namespace CustomWifi
 
     // If we don't manage to connect with WiFi Manager and the credentials are not provided, we might as well just restart.
     // In the future, we could allow for full-offline functionality, but for now, we keep it simple.
-    if (!wifiManager->autoConnect(hostname)) {
-      LOG_WARNING("WiFi connection failed, exiting wifi task");
+    // Community build: no WiFi in range (router still booting, weak signal) must not restart the
+    // device. Keep scanning and retrying (the config portal stays reachable in between).
+    while (_taskShouldRun && !wifiManager->autoConnect(hostname)) {
+      LOG_WARNING("WiFi connection failed, retrying in %d s", WIFI_INITIAL_RETRY_DELAY_SECONDS);
       Led::blinkRedFast(Led::PRIO_URGENT);
-      _taskShouldRun = false;
-      setRestartSystem("Restart after WiFi connection failure");
+      vTaskDelay(pdMS_TO_TICKS(WIFI_INITIAL_RETRY_DELAY_SECONDS * 1000));
+      Led::pulseBlue(Led::PRIO_MEDIUM);
+    }
+    if (!_taskShouldRun) {
       _cleanup();
-      delete wifiManager; // Clean up before exit
+      delete wifiManager;
       _wifiTaskHandle = NULL;
       vTaskDelete(NULL);
       return;
@@ -704,16 +702,10 @@ namespace CustomWifi
         {
           if (isFullyConnected())
           {
-            // Test internet connectivity but don't force reconnection if it fails
-            // WiFi is connected to local network - internet may simply be unavailable
-            // This allows the device to operate in local-only mode (static IP, isolated networks)
-            bool internetReachable = _testConnectivity();
-            if (!internetReachable) {
-              LOG_DEBUG("Internet connectivity unavailable - device operating in local-only mode");
-            }
-
-            // Manage the static-IP safety nets (backstop clear + DHCP auto-recovery)
-            _serviceStaticIpHealth(internetReachable);
+            // Community build: the device is local-only, there is no internet probe. The
+            // static-IP safety nets (backstop clear) are serviced with "reachable" so the
+            // DHCP auto-recovery never fires because of a missing internet connection.
+            _serviceStaticIpHealth(true);
 
             // Reset failure counter on sustained connection
             if (_reconnectAttempts > 0 && millis64() - _lastReconnectAttempt > WIFI_STABLE_CONNECTION_DURATION)
@@ -867,61 +859,6 @@ namespace CustomWifi
     LOG_DEBUG("WiFi cleanup completed");
   }
 
-  static bool _testConnectivity()
-  {
-    // Check basic WiFi connectivity (without internet test to avoid recursion)
-    if (!WiFi.isConnected() || WiFi.localIP() == IPAddress(0, 0, 0, 0)) {
-      LOG_WARNING("Connectivity test failed early: WiFi not connected");
-      return false;
-    }
-
-    // Check if we have a valid gateway IP
-    IPAddress gateway = WiFi.gatewayIP();
-    if (gateway == IPAddress(0, 0, 0, 0)) {
-      LOG_WARNING("Connectivity test failed: no gateway IP available");
-      statistics.wifiConnectionError++;
-      return false;
-    }
-
-    // Check if we have valid DNS servers
-    // This should be true even before DNS resolution
-    IPAddress dns1 = WiFi.dnsIP(0);
-    IPAddress dns2 = WiFi.dnsIP(1);
-    if (dns1 == IPAddress(0, 0, 0, 0) && dns2 == IPAddress(0, 0, 0, 0)) {
-      LOG_WARNING("Connectivity test failed: no DNS servers available");
-      statistics.wifiConnectionError++;
-      return false;
-    }
-
-    // Simple TCP connect to Google Public DNS (8.8.8.8:53) - lightweight internet connectivity test
-    // Uses IP address to avoid DNS lookup, port 53 is rarely blocked by firewalls
-    WiFiClient client;
-    client.setTimeout(CONNECTIVITY_TEST_TIMEOUT_MS);
-    
-    if (!client.connect(CONNECTIVITY_TEST_IP, CONNECTIVITY_TEST_PORT)) {
-      // Here we only log a debug since the internet connectivity is not a must-have
-      // While before we used LOG_WARNING since the issue is WiFi related (critical)
-      LOG_DEBUG("Connectivity test failed: cannot reach %s:%d (no internet)", 
-                  CONNECTIVITY_TEST_IP, CONNECTIVITY_TEST_PORT);
-      return false;
-    }
-    
-    // Connection successful - internet is reachable
-    client.stop();
-    
-    // Use char buffers to avoid dynamic string allocation in logs and potential crashes
-    char gatewayStr[IP_ADDRESS_BUFFER_SIZE];
-    snprintf(gatewayStr, sizeof(gatewayStr), "%d.%d.%d.%d", gateway[0], gateway[1], gateway[2], gateway[3]);
-    char dns1Str[IP_ADDRESS_BUFFER_SIZE];
-    snprintf(dns1Str, sizeof(dns1Str), "%d.%d.%d.%d", dns1[0], dns1[1], dns1[2], dns1[3]);
-    LOG_DEBUG("Connectivity test passed - Gateway: %s, DNS: %s, Internet: %s:%d reachable", 
-              gatewayStr,
-              dns1Str,
-              CONNECTIVITY_TEST_IP,
-              CONNECTIVITY_TEST_PORT);
-    return true;
-  }
-
   static void _forceReconnectInternal()
   {
     LOG_WARNING("Performing forced WiFi reconnection...");
@@ -947,88 +884,6 @@ namespace CustomWifi
     // ESP_RST_BROWNOUT: Brownout reset (power supply voltage dropped below minimum)
     esp_reset_reason_t resetReason = esp_reset_reason();
     return resetReason == ESP_RST_POWERON || resetReason == ESP_RST_BROWNOUT;
-  }
-
-  static void _sendOpenSourceTelemetry()
-  {
-#ifdef ENABLE_OPEN_SOURCE_TELEMETRY
-    if (_telemetrySent) return;
-
-    // Basic preconditions: WiFi connected with IP
-    if (!isFullyConnected(true)) {
-      LOG_DEBUG("Skipping telemetry - WiFi not fully connected");
-      return;
-    }
-
-    // Prepare JSON payload using PSRAM allocator
-    SpiRamAllocator allocator;
-    JsonDocument doc(&allocator);
-
-    // Hash the device identifier (privacy: avoid sending raw ID)
-    unsigned char hash[32];
-    mbedtls_sha256_context sha;
-    mbedtls_sha256_init(&sha);
-    mbedtls_sha256_starts(&sha, 0);
-    mbedtls_sha256_update(&sha, reinterpret_cast<const unsigned char*>(DEVICE_ID), strlen((const char*)DEVICE_ID));
-    mbedtls_sha256_finish(&sha, hash);
-    mbedtls_sha256_free(&sha);
-    
-    char hashedDeviceId[65]; // 64 hex chars + null
-    for (int i = 0; i < 32; i++) snprintf(&hashedDeviceId[i * 2], 3, "%02x", hash[i]);
-    
-    doc["hashed_device_id"] = hashedDeviceId; // Replace plain ID with hashed value
-    doc["firmware_version"] = FIRMWARE_BUILD_VERSION;
-    doc["sketch_md5"] = ESP.getSketchMD5();
-
-    char jsonBuffer[TELEMETRY_JSON_BUFFER_SIZE];
-    size_t jsonSize = serializeJson(doc, jsonBuffer, sizeof(jsonBuffer));
-    if (jsonSize == 0 || jsonSize >= sizeof(jsonBuffer)) {
-      LOG_WARNING("Telemetry JSON invalid or too large"); 
-      return; 
-    }
-
-    WiFiClientSecure client;
-    client.setTimeout(TELEMETRY_TIMEOUT_MS);
-    client.setCACert(AWS_IOT_CORE_CA_CERT); // Use Amazon Root CA 1 for secure connection
-
-    if (!client.connect(TELEMETRY_URL, TELEMETRY_PORT)) {
-      LOG_WARNING("Telemetry connection failed");
-      return;
-    }
-
-    // Build HTTP request headers
-    char header[TELEMETRY_JSON_BUFFER_SIZE];
-    int headerLen = snprintf(header, sizeof(header),
-                             "POST %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: EnergyMe-Home/%s\r\nContent-Type: application/json\r\nContent-Length: %u\r\nConnection: close\r\n\r\n",
-                             TELEMETRY_PATH,
-                             TELEMETRY_URL,
-                             FIRMWARE_BUILD_VERSION,
-                             (unsigned)jsonSize);
-    if (headerLen <= 0 || headerLen >= (int)sizeof(header)) {
-      client.stop(); 
-      LOG_WARNING("Telemetry header build failed"); 
-      return; 
-    }
-
-    // Send request
-    client.write(reinterpret_cast<const uint8_t*>(header), headerLen);
-    client.write(reinterpret_cast<const uint8_t*>(jsonBuffer), jsonSize);
-
-    // Lightweight response handling (discard data, avoid dynamic allocations)
-    // While we could avoid this, it is safer to ensure the server closes the connection properly
-    uint64_t start = millis64();
-    while (client.connected() && (millis64() - start) < TELEMETRY_TIMEOUT_MS)
-    {
-      while (client.available()) client.read();
-      delay(10);
-    }
-    client.stop();
-
-    _telemetrySent = true; // Set to true regardless of success to avoid repeated attempts. This info is not critical.
-    LOG_INFO("Open source telemetry sent");
-#else
-    LOG_DEBUG("Open source telemetry disabled (compile-time)");
-#endif
   }
 
   static void _startWifiTask()

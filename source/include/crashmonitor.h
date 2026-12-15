@@ -14,7 +14,6 @@
 
 #include "constants.h"
 #include "globals.h"
-#include "mqtt.h"
 #include "structs.h"
 #include "utils.h"
 

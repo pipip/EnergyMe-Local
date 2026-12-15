@@ -19,7 +19,6 @@
 #include "customserver.h"
 #include "led.h"
 #include "modbustcp.h"
-#include "mqtt.h"
 #include "custommqtt.h"
 #include "influxdbclient.h"
 #include "multiplexer.h"
@@ -156,12 +155,6 @@ void setup()
   LOG_DEBUG("Setting up Modbus TCP...");
   ModbusTcp::begin();
   LOG_INFO("Modbus TCP setup done");
-
-  #ifdef HAS_SECRETS
-  LOG_DEBUG("Setting up MQTT client...");
-  Mqtt::begin();
-  LOG_INFO("MQTT client setup done");
-  #endif
 
   LOG_DEBUG("Setting up Custom MQTT client...");
   CustomMqtt::begin();

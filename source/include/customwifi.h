@@ -14,7 +14,6 @@
 #include <WiFiManager.h>
 #include <WiFiClientSecure.h>
 
-#include "awsconfig.h"
 #include "constants.h"
 #include "globals.h"
 #include "led.h"
@@ -27,7 +26,8 @@
 #define WIFI_CONFIG_PORTAL_SSID "EnergyMe"
 #define WIFI_HOSTNAME_PREFIX "energyme-home"
 
-#define WIFI_CONNECT_TIMEOUT_SECONDS 10
+#define WIFI_CONNECT_TIMEOUT_SECONDS 20
+#define WIFI_INITIAL_RETRY_DELAY_SECONDS 10 // Pause between initial connection rounds (community build never restarts for this)
 #define WIFI_CONNECT_TIMEOUT_POWER_RESET_SECONDS (5 * 60)  // Extended timeout after power reset (router likely rebooting)
 #define WIFI_PORTAL_TIMEOUT_SECONDS (5 * 60)        // Leave enough time to avoid the user being locked out while providing the credentials, but not too high to ensure we retry the connection to the saved WiFi
 #define WIFI_INITIAL_MAX_RECONNECT_ATTEMPTS 3       // How many times to try connecting (with timeout) before giving up
@@ -40,9 +40,6 @@
 #define MAX_LOG_SIZE_DIAGNOSTIC_FALLBACK_PAGE (8 * 1024) // Maximum log size to include in diagnostic fallback page
 
 // Connectivity test parameters - lightweight TCP connect to public DNS (no DNS lookup needed, rarely blocked)
-#define CONNECTIVITY_TEST_TIMEOUT_MS (3 * 1000)           // Timeout for connectivity tests
-#define CONNECTIVITY_TEST_IP "8.8.8.8"  // Google Public DNS - stable, reliable, no DNS lookup needed
-#define CONNECTIVITY_TEST_PORT 53                   // DNS port - rarely blocked by firewalls
 
 #define MDNS_HOSTNAME "energyme"
 
@@ -99,23 +96,13 @@ struct WifiConfiguration {
     }
 };
 
-// Open Source Telemetry
-// =====================
-// NOTE: Build-time flag ENABLE_OPEN_SOURCE_TELEMETRY controls whether telemetry is sent.
-//       Set -DENABLE_OPEN_SOURCE_TELEMETRY=0 or remove the define to disable.
-#define TELEMETRY_URL "vd2obqbugurdyhbf4iaxrzmk4i0njltb.lambda-url.eu-west-1.on.aws"
-#define TELEMETRY_PORT 443
-#define TELEMETRY_PATH "/"
-#define TELEMETRY_TIMEOUT_MS (1 * 1000) // Very short timeout since we don't really care about the response
-#define TELEMETRY_JSON_BUFFER_SIZE 512 // Sufficient for {device_id, firmware_version, sketch_md5}
 
 namespace CustomWifi
 {
     bool begin();
     void stop();
     
-    bool isFullyConnected(bool requireInternet = false);
-    bool testConnectivity(); // Test actual network connectivity (check gateway and DNS)
+    bool isFullyConnected();
     void forceReconnect();   // Force immediate WiFi reconnection
 
     void resetWifi();

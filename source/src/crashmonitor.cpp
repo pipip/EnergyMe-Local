@@ -153,9 +153,6 @@ namespace CrashMonitor
         }
 
         // Regardless if last crash was due to a reset or crash, send this data if available (maybe previously we didn't have time to send it to the cloud)
-        #ifdef HAS_SECRETS // MQTT is not available without secrets
-        if (hasCoreDump()) Mqtt::requestCrashPublish();
-        #endif
 
         // Increment reset count (always)
         _resetCount++;
@@ -302,26 +299,9 @@ namespace CrashMonitor
             _consecutiveResetCount = 0;
             _quickRestartCount = 0; // Also clear quick restart counter
 
-            // Try rollback first (if available and not already tried)
-            if (Update.canRollBack() && !_rollbackTried) {
-                LOG_WARNING("Attempting firmware rollback...");
-                if (Update.rollBack()) {
-                    _rollbackTried = true;
-                    LOG_INFO("Rollback successful, restarting");
-                    ESP.restart(); // Immediate restart, bypass safe mode checks
-                    return;
-                }
-                LOG_ERROR("Rollback failed: %s", Update.errorString());
-            } else if (_rollbackTried) {
-                LOG_WARNING("Rollback already attempted");
-            } else {
-                LOG_WARNING("No rollback partition available");
-            }
-
-            // Last resort: factory reset
-            LOG_FATAL("Initiating factory reset (last recovery option)");
-            _safeModeActive = false;
-            setRestartSystem("Persistent failures - factory reset required", true);
+            // Community build: never roll back the firmware and never wipe the settings on a
+            // boot loop. The counters are already cleared above; just keep running.
+            LOG_FATAL("Community build: NOT rolling back and NOT factory resetting");
         }
     }
 

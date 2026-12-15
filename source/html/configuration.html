@@ -83,16 +83,6 @@
     </div>
     
     <div class="section-box">
-        <h2>Cloud Services</h2>
-        <p><i>Cloud services are used to send data to the cloud. This is useful for monitoring the device
-                remotely and get the latest firmware updates.</i></p>
-        <input type="checkbox" id="cloudServices" class="config-input">
-        <label for="cloudServices">Enable cloud services</label>
-        <br><br>
-        <button class="buttonForm" onclick="setCloudServices()" id="setCloudServicesButton">☁️ Set cloud services</button>
-    </div>
-
-    <div class="section-box">
         <h2>LED Brightness</h2>
         <p><i>LED brightness is used to adjust the brightness of the status LED on the device. Keeping a small
                 amount of brightness is recommended.</i></p>
@@ -590,49 +580,6 @@
             }
         }
 
-        function getCloudServices() {
-            energyApi.getMqttCloudServices()
-                .then(data => {
-                    document.getElementById("cloudServices").checked = data.enabled;
-                })
-                .catch(error => {
-                    console.log("Error getting cloud services status. Response: " + error.message);
-                });
-        }
-
-        async function setCloudServices() {
-            const button = document.getElementById("setCloudServicesButton");
-            button.disabled = true;
-            button.classList.add('loading');
-
-            try {
-                showStatus('Updating cloud services...', 'info');
-
-                // First check secrets status
-                const secretsResponse = await energyApi.getSystemSecrets();
-                const isEnabled = document.getElementById("cloudServices").checked;
-
-                // If no secrets but cloud services is checked, prevent that
-                if (!secretsResponse.hasSecrets && isEnabled) {
-                    showStatus('Cannot enable: firmware does not include secrets', 'error');
-                    document.getElementById("cloudServices").checked = false;
-                    button.disabled = false;
-                    button.classList.remove('loading');
-                    return;
-                }
-
-                // Send the configuration
-                await energyApi.setMqttCloudServices(isEnabled);
-
-                showStatus('Cloud services updated', 'success');
-            } catch (error) {
-                showStatus('Error: ' + error.message, 'error');
-            } finally {
-                button.disabled = false;
-                button.classList.remove('loading');
-            }
-        }
-
         function getLedBrightness() {
             energyApi.getLedBrightness()
                 .then(data => {
@@ -846,38 +793,6 @@
             }
         }
 
-        function checkHasSecrets() {
-            energyApi.getSystemSecrets()
-                .then(response => {
-                    // If no secrets available, disable cloud services option
-                    if (!response.hasSecrets) {
-                        var cloudServicesCheckbox = document.getElementById("cloudServices");
-                        cloudServicesCheckbox.disabled = true;
-                        cloudServicesCheckbox.checked = false;
-
-                        // Create warning message if it doesn't exist
-                        if (!document.getElementById("cloud-services-warning")) {
-                            var warningDiv = document.createElement("div");
-                            warningDiv.id = "cloud-services-warning";
-                            warningDiv.className = "warning-box";
-                            warningDiv.style.backgroundColor = "#fff3cd";
-                            warningDiv.style.color = "#856404";
-                            warningDiv.style.padding = "10px";
-                            warningDiv.style.borderRadius = "5px";
-                            warningDiv.style.marginTop = "10px";
-                            warningDiv.innerHTML = "⚠️ Cloud services require secrets to be included in the firmware. This build doesn't include secrets.";
-
-                            // Insert after the cloud services label
-                            var labelElement = document.querySelector("label[for='cloudServices']");
-                            labelElement.parentNode.insertBefore(warningDiv, labelElement.nextSibling);
-                        }
-                    }
-                })
-                .catch(error => {
-                    console.log("Error checking secrets status:", error.message);
-                });
-        }
-
         // Sequential API loading to prevent overwhelming the ESP32
         async function loadConfigurationData() {
             const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -885,9 +800,6 @@
 
             try {
                 console.log("Loading configuration data sequentially...");
-
-                await getCloudServices();
-                await delay(DELAY_BETWEEN_REQUESTS);
 
                 await getLedBrightness();
                 await delay(DELAY_BETWEEN_REQUESTS);
@@ -901,7 +813,6 @@
                 await getNetworkConfiguration();
                 await delay(DELAY_BETWEEN_REQUESTS);
 
-                await checkHasSecrets();
 
                 console.log("Configuration data loaded successfully");
 

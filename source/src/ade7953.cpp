@@ -162,7 +162,6 @@ namespace Ade7953
     static bool _readMeterValues(uint8_t channelIndex, uint64_t linecycUnixTime);
     static void _purgeEnergyRegisters(Ade7953Channel ade7953Channel);
     static bool _processChannelReading(uint8_t channelIndex, uint64_t linecycUnix);
-    static void _addMeterDataToPayload(uint8_t channelIndex);
 
     // ADE7953 register writing functions
     static void _setLinecyc(uint32_t linecyc);
@@ -760,9 +759,6 @@ namespace Ade7953
 
         _updateChannelData(channelIndex);
         _saveChannelDataToPreferences(channelIndex);
-        #ifdef HAS_SECRETS
-        Mqtt::requestChannelPublish();
-        #endif
 
         // Detect role change
         bool detected = (oldRole != channelData.role);
@@ -3729,37 +3725,9 @@ namespace Ade7953
 
     bool _processChannelReading(uint8_t channelIndex, uint64_t linecycUnix) {
         if (!_readMeterValues(channelIndex, linecycUnix)) return false;
-        _addMeterDataToPayload(channelIndex);
         _printMeterValues(channelIndex);
 
         return true;
-    }
-
-    void _addMeterDataToPayload(uint8_t channelIndex) {
-        #ifdef HAS_SECRETS
-
-        LOG_VERBOSE("Adding meter data to payload for channel %u", channelIndex);
-
-        MeterValues meterValues;
-        if (!getMeterValues(meterValues, channelIndex)) {
-            LOG_WARNING("Failed to get meter values for channel %d. Skipping payload addition", channelIndex);
-            return;
-        }
-
-        if (!CustomTime::isUnixTimeValid(meterValues.lastUnixTimeMilliseconds)) {
-            LOG_VERBOSE("Channel %d has invalid Unix time. Skipping payload addition", channelIndex);
-            return;
-        }
-
-        Mqtt::pushMeter(
-            PayloadMeter(
-                channelIndex,
-                meterValues.lastUnixTimeMilliseconds,
-                meterValues.activePower,
-                meterValues.powerFactor
-            )
-        );
-        #endif
     }
 
     // ADE7953 register writing functions

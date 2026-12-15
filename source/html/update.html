@@ -193,20 +193,6 @@
         <p><span class='list-key'>Date:</span><span id='current-firmware-date' class='list-value'></span></p>
     </div>
 
-    <div id="update-info" class="section-box">
-        <h2>Latest update available</h2>
-        <div id="update-details" style="display: none;">
-            <p><span class='list-key'>Version:</span><span id='update-version' class='list-value'></span></p>
-            <p><span class='list-key'>Date:</span><span id='update-date' class='list-value'></span></p>
-            <p><span class='list-key'>URL:</span><a id='update-url' href='' target='_blank'
-                    title="Click to download the firmware update. Then, choose the file and click 'Update'">Download</a>
-            </p>
-            <p><span class='list-key'>Changelog:</span><a id='update-changelog' href='' target='_blank'
-                    title="Click to see the changelog">Changelog</a></p>
-        </div>
-        <p id="no-update" class="light-grey-box">Latest version installed</p>
-    </div>
-
     <div id="rollback" class="section-box">
         <h2>Firmware Rollback</h2>
         <p>You can revert to the previous firmware version stored in the other partition. This is useful if the current
@@ -475,53 +461,6 @@
                 });
         }
 
-        function getFirmwareUpdateInfo() {
-            // Use the unified API via the API client
-            energyApi.getFirmwareUpdateInfo()
-                .then(data => {
-                    updateFirmwareInfoUI(data);
-                })
-                .catch(error => {
-                    console.error('Error fetching firmware info:', error);
-                    document.getElementById("update-details").style.display = "none";
-                    document.getElementById("no-update").style.display = "block";
-                });
-        }        
-        
-        function updateFirmwareInfoUI(data) {
-            if (!data || (!data.availableVersion && data.isLatest)) {
-                document.getElementById("update-details").style.display = "none";
-                document.getElementById("no-update").style.display = "block";
-                return;
-            }
-
-            document.getElementById("update-version").innerHTML = data.availableVersion || 'N/A';
-            document.getElementById("update-date").innerHTML = data.releaseDate || data.buildDate || 'N/A';
-
-            if (data.updateUrl) {
-                document.getElementById("update-url").href = data.updateUrl;
-                document.getElementById("update-url").parentElement.style.display = "block";
-            } else {
-                document.getElementById("update-url").parentElement.style.display = "none";
-            }
-
-            if (data.changelogUrl) {
-                document.getElementById("update-changelog").href = data.changelogUrl;
-                document.getElementById("update-changelog").parentElement.style.display = "block";
-            } else {
-                document.getElementById("update-changelog").parentElement.style.display = "none";
-            }
-
-            // Show/hide update sections based on isLatest flag
-            if (data.isLatest) {
-                document.getElementById("update-details").style.display = "none";
-                document.getElementById("no-update").style.display = "block";
-            } else {
-                document.getElementById("update-details").style.display = "block";
-                document.getElementById("no-update").style.display = "none";
-            }
-        }
-
         function saveFirmwareInfoLocally(firmwareInfo) {
             // Optional: Save to localStorage for offline use
             if (firmwareInfo) {
@@ -745,7 +684,6 @@
 
         document.addEventListener("DOMContentLoaded", function () {
             getDeviceInfo();
-            getFirmwareUpdateInfo();
         });
     </script>
 </body>

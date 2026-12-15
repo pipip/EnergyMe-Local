@@ -10,10 +10,11 @@ namespace CustomTime {
 
     static bool _getTime();
     static void _checkAndSyncTime();
+    static void _configureLocalNtp();
 
     bool begin() {
         // Initial sync attempt
-        configTime(0, 0, NTP_SERVER_1, NTP_SERVER_2, NTP_SERVER_3);
+        _configureLocalNtp();
         _lastSyncAttempt = millis64();
         _isTimeSynched = _getTime();
 
@@ -242,6 +243,19 @@ namespace CustomTime {
         return true;
     }
 
+    // Community build: NTP only from the local network (default gateway and the DHCP-provided DNS
+    // server, often the same router or a home server) - no public servers, the device runs without
+    // internet. Without an answer the clock can still be set manually from the web UI.
+    static void _configureLocalNtp() {
+        char gateway[IP_ADDRESS_BUFFER_SIZE];
+        char dns[IP_ADDRESS_BUFFER_SIZE];
+        snprintf(gateway, sizeof(gateway), "%s", WiFi.gatewayIP().toString().c_str());
+        IPAddress dnsIp = WiFi.dnsIP(0);
+        if (dnsIp == IPAddress(0, 0, 0, 0)) dnsIp = WiFi.gatewayIP();
+        snprintf(dns, sizeof(dns), "%s", dnsIp.toString().c_str());
+        configTime(0, 0, gateway, dns, dns);
+    }
+
     static void _checkAndSyncTime() {
         uint64_t currentTime = millis64();
 
@@ -250,14 +264,14 @@ namespace CustomTime {
         bool needToRetry = !_isTimeSynched && (currentTime - _lastSyncAttempt >= (uint64_t)TIME_SYNC_RETRY_IF_NOT_SYNCHED);
 
         if (isTimeToSync || needToRetry) {
-            if (!CustomWifi::isFullyConnected(true)) {
+            if (!CustomWifi::isFullyConnected()) {
                 LOG_DEBUG("Skipping time sync - WiFi not connected");
                 return;
             }
             _lastSyncAttempt = currentTime;
             
             // Re-configure time to trigger a new sync
-            configTime(0, 0, NTP_SERVER_1, NTP_SERVER_2, NTP_SERVER_3);
+            _configureLocalNtp();
             
             // Check if sync was successful
             bool previousSyncState = _isTimeSynched;
