@@ -37,7 +37,7 @@ jobs:
       id: version
       working-directory: source
       run: |
-        VERSION=$(grep -oP 'FIRMWARE_BUILD_VERSION_MAJOR "\K\w+' include/constants.h).$(grep -oP 'FIRMWARE_BUILD_VERSION_MINOR "\K\w+' include/constants.h).$(grep -oP 'FIRMWARE_BUILD_VERSION_PATCH "\K\w+' include/constants.h)
+        VERSION=$(grep -oP 'FIRMWARE_BUILD_VERSION_MAJOR "\K\w+' include/constants.h).$(grep -oP 'FIRMWARE_BUILD_VERSION_MINOR "\K\w+' include/constants.h).$(grep -oP 'FIRMWARE_BUILD_VERSION_PATCH "\K[a-zA-Z0-9-]+(?=")' include/constants.h)
         echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
         echo "📌 constants.h version: $VERSION"
 
