@@ -1424,7 +1424,7 @@ namespace CustomWifi
 
       _lastMdnsIp = currentIp;
       _mdnsInitialized = true;
-      LOG_INFO("mDNS setup done: %s.local", MDNS_HOSTNAME);
+      LOG_DEBUG("mDNS setup done: %s.local", MDNS_HOSTNAME);
       return true;
     }
     else
@@ -1600,7 +1600,10 @@ namespace CustomWifi
     taskENTER_CRITICAL(&_disconnectDiagMux);
     memcpy(_lastAttemptedSSID, attemptedSsid, sizeof(_lastAttemptedSSID));
     taskEXIT_CRITICAL(&_disconnectDiagMux);
-    LOG_INFO("Starting WiFi association attempt to '%s'", attemptedSsid);
+    // INFO only for the first attempt of an episode (boot, new credentials, after the link was
+    // up: _resetOutageLog() zeroes the counter); retries within an outage are DEBUG.
+    if (_outageFailedAttempts == 0) LOG_INFO("Starting WiFi association attempt to '%s'", attemptedSsid);
+    else LOG_DEBUG("Starting WiFi association attempt to '%s'", attemptedSsid);
 
     // WiFi.STA.begin(true) calls esp_wifi_set_config() internally, which ESP-IDF refuses while a
     // previous association is still in flight. Clearing it first keeps every attempt real:
