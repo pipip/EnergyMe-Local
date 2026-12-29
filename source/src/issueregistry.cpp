@@ -13,6 +13,8 @@
 #include "customwifi.h"
 #include "globals.h"
 #include "influxdbclient.h"
+#include "led.h"
+#include "setupcheck.h"
 #include "utils.h"
 
 namespace IssueRegistry
@@ -30,6 +32,7 @@ namespace IssueRegistry
         uint32_t occurrences;     // raise edges seen by this instance
         uint32_t firstSeenUnix;
         uint32_t lastChangeUnix;
+        uint64_t raisedAtMs;      // uptime of the last raise edge
         char message[ISSUE_MESSAGE_BUFFER_SIZE];
     };
 
@@ -63,6 +66,8 @@ namespace IssueRegistry
     static bool _littleFsCondition = false;
     static bool _overTemperatureCondition = false;
     static bool _firstTick = true;
+    static bool _faultShown = false;
+    static bool _attentionShown = false;
 
     // Task
     static TaskHandle_t _taskHandle = NULL;
@@ -73,6 +78,7 @@ namespace IssueRegistry
     static void _registryTask(void *parameter);
     static void _evaluateChannelCodes();
     static void _evaluateGlobalCodes();
+    static void _updateLed();
     static void _updateInstance(IssueLogic::Code code, uint8_t channel, bool conditionTrue, const char *message);
     static IssueInstance* _findInstance(IssueLogic::Code code, uint8_t channel);
     static IssueInstance* _allocateInstance();
@@ -255,6 +261,7 @@ namespace IssueRegistry
 
             _evaluateChannelCodes();
             _evaluateGlobalCodes();
+            _updateLed();
             _firstTick = false;
 
             if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(ISSUE_REGISTRY_TICK_INTERVAL)) > 0) {
@@ -483,6 +490,11 @@ namespace IssueRegistry
         }
         _updateInstance(IssueLogic::Code::Ade7953ReadFailures, ISSUE_GLOBAL_SCOPE, readsFailing, message);
 
+        // --- ade7953_not_responding (a passive recovery boot has its own issue)
+        _updateInstance(IssueLogic::Code::Ade7953NotResponding, ISSUE_GLOBAL_SCOPE, Ade7953::isNotResponding(),
+                        "The meter IC did not answer at boot: nothing is being measured. Remove and restore power; "
+                        "if it persists, contact support");
+
         // --- auth_brute_force
         // A lockout is a discrete security event, so it pulses (raised for the window it
         // happened in, then lingering in ClearedUnacked until the owner acks it) rather than
@@ -503,6 +515,37 @@ namespace IssueRegistry
                      lockoutDelta, lockoutDelta == 1 ? "" : "s", (unsigned long long)authLockoutsNow);
         }
         _updateInstance(IssueLogic::Code::AuthBruteForce, ISSUE_GLOBAL_SCOPE, lockoutPulse, message);
+    }
+
+    // The LED mirrors the instance table: which issue shows what is a column of the catalog
+    // in lib/issue_logic. The registry is the only owner of these two layers.
+    static void _updateLed()
+    {
+        bool fault = false;
+        bool attention = false;
+
+        if (!acquireMutex(&_registryMutex)) return; // Next tick
+        const uint64_t now = millis64();
+        for (uint8_t i = 0; i < ISSUE_MAX_INSTANCES; i++) {
+            const IssueInstance &inst = _instances[i];
+            const IssueLogic::LedSignal signal = IssueLogic::ledSignal(inst.code, inst.state, now - inst.raisedAtMs);
+            fault = fault || signal == IssueLogic::LedSignal::Fault;
+            attention = attention || signal == IssueLogic::LedSignal::Attention;
+        }
+        releaseMutex(&_registryMutex);
+
+        // On change only: setting a pattern again would restart its blink. A dropped write
+        // leaves the flag as it was, so the next tick retries it.
+        if (fault != _faultShown &&
+            (fault ? Led::setPattern(LedState::Layer::FAULT, LedPattern::BLINK_FAST, Led::Colors::RED)
+                   : Led::clearLayer(LedState::Layer::FAULT))) {
+            _faultShown = fault;
+        }
+        if (attention != _attentionShown &&
+            (attention ? Led::setPattern(LedState::Layer::ATTENTION, LedPattern::SOLID, Led::Colors::YELLOW)
+                       : Led::clearLayer(LedState::Layer::ATTENTION))) {
+            _attentionShown = attention;
+        }
     }
 
     // Instance table management
@@ -546,6 +589,7 @@ namespace IssueRegistry
         }
         if (transition.raised) {
             inst->occurrences++;
+            inst->raisedAtMs = millis64();
             if (message != nullptr && message[0] != '\0') {
                 snprintf(inst->message, sizeof(inst->message), "%s", message);
             }
